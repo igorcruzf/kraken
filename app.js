@@ -11,8 +11,10 @@
   const params = new URLSearchParams(location.search);
   const TEAM = { A: { name: 'Barba Ruiva', cls: 'ta' }, B: { name: 'Barba Azul', cls: 'tb' } };
   const KIND = { A: 'tesouro do Barba Ruiva', B: 'tesouro do Barba Azul', N: 'ilha deserta', K: 'o Kraken' };
-  const AIM_MS = 350; // tempo para mudar de ideia antes de avisar os outros para onde aponto
+  const OPEN_FIRST = 900; // de confirmar até a primeira ilha abrir
+  const OPEN_EACH = 1400; // entre uma ilha e a outra
   const SETTLE_MS = 700; // depois de mudar de fase, os botões da partida esperam este tempo
+  const TWICE_MS = 450; // até aqui, outro toque na mesma ilha é o resto de um toque duplo (o mesmo tempo da "Mesa")
   // Estes não esperam: não mexem na partida, ou são sempre seguros.
   const ANYTIME = ['mode', 'share', 'leave', 'cancelSearch', 'reload', 'resume', 'claim', 'claimCancel', 'mapHide', 'isle'];
 
@@ -26,10 +28,16 @@
     homeError: '',
     screenKey: '',
     map: { game: 0, on: false }, // o capitão abriu o mapa nesta partida?
-    pick: { step: -1, i: null }, // ilha escolhida neste celular (apontar ou abrir)
+    pick: { step: -1, i: null }, // ilha que o capitão escolheu para abrir, neste celular
+    dig: { id: null, key: '', at: 0 }, // a última cavada, e quando este celular começou a abrir as ilhas dela
     busyUntil: 0, // a tela acabou de mudar: o botão embaixo do dedo já é outro
+    tapping: false, // a mudança de marca que está chegando é deste celular
+    aims: [], // marcas que estavam na tela, para saber quando alguém mexe nelas
+    aimsUntil: 0, // outra pessoa acabou de mexer: "Cavar" espera a gente conferir
+    fresh: {}, // ilha → até quando um toque nela não desfaz a marca que acabou de mudar
     sand: null, // { id, at }: quando este celular viu a ampulheta virar
     seen: null, // última ilha aberta que já apareceu com animação
+    onScreen: null, // a visão desenhada: enquanto as ilhas abrem, não diz o que ainda vem
   };
 
   // ---------- util ----------
@@ -118,12 +126,12 @@
 
   /** Na aba "Mesa": a tripulação de cada um e, para quem organiza, encerrar a partida. */
   function crewNote(id) {
-    const st = S.state;
+    const st = S.onScreen;
     const p = st && st.players.find((x) => x.id === id);
     return p ? [st.mode === 'times' && p.team ? TEAM[p.team].name : '', p.captain ? 'capitão' : ''].filter(Boolean).join(', ') : '';
   }
   function tableOptions() {
-    const st = S.state;
+    const st = S.onScreen;
     return st && isHost(st) && live(st) ? [{ texto: 'Encerrar a partida', faz: endMatch }] : [];
   }
 
@@ -150,8 +158,8 @@
   function closeRoom() {
     if (window.Mesa) Mesa.desconecta();
     if (S.room) S.room.close();
-    clearTimeout(aimTimer);
-    Object.assign(S, { room: null, state: null, joining: null, claim: null, map: { game: 0, on: false }, pick: { step: -1, i: null }, sand: null, seen: null });
+    clearTimeout(openTimer);
+    Object.assign(S, { room: null, state: null, joining: null, claim: null, map: { game: 0, on: false }, pick: { step: -1, i: null }, dig: { id: null, key: '', at: 0 }, sand: null, seen: null });
   }
 
   function goHome(code, error) {
@@ -222,25 +230,46 @@
   const mapOn = (st) => st.phase === 'end' || (!!st.captain && S.map.on && S.map.game === st.games);
   const deckNames = (st) => st.decks.map((id) => TEMAS.find((t) => t.id === id).nome);
 
-  /** Ilha escolhida neste celular: vale na hora, antes de os outros ficarem sabendo. */
+  /** Ilha que o capitão escolheu para abrir (só neste celular, até ele confirmar). */
   function picked(st) {
-    const i = S.pick.step === st.step ? S.pick.i : st.myAim;
-    return i != null && !st.islands[i].open ? i : null;
+    const i = S.pick.step === st.step ? S.pick.i : null;
+    return i !== null && !st.islands[i].open ? i : null;
   }
 
-  let aimTimer;
+  /** Marcar uma ilha: quem cava marca para a tripulação inteira; o capitão escolhe só na tela dele. */
   function pick(st, i) {
-    const same = picked(st) === i;
-    S.pick = { step: st.step, i: same ? null : i };
+    if (Date.now() < (S.fresh[i] || 0)) return;
     if (st.canDig) {
-      // passeou por várias ilhas: só avisa a mesa da última
-      clearTimeout(aimTimer);
-      aimTimer = setTimeout(() => {
-        const now = S.state;
-        if (now && now.canDig && now.step === S.pick.step && now.myAim !== S.pick.i) act('aim', { i: S.pick.i }, { quiet: true });
-      }, AIM_MS);
+      S.tapping = true; // "Cavar" só espera quando quem mexeu foi outra pessoa
+      act('aim', { i, on: !st.islands[i].order });
+      S.tapping = false;
+      return;
     }
+    S.pick = { step: st.step, i: picked(st) === i ? null : i };
+    S.fresh[i] = Date.now() + TWICE_MS;
     render();
+  }
+
+  // Depois de cavar, as ilhas abrem uma por uma. As regras já sabem o resultado; cada celular conta
+  // o tempo sozinho, de quando soube da cavada, e só então mostra a vez seguinte.
+  let openTimer;
+  const openingAt = (n) => S.dig.at + OPEN_FIRST + n * OPEN_EACH; // quando aparece a ilha n (0 = primeira)
+
+  /** As ilhas que a última cavada abriu, na ordem. */
+  const dugIn = (n) => (n && n.how === 'dig' ? n.list.slice(0, n.opened) : []);
+
+  /** Quantas ilhas da última cavada já apareceram nesta tela, ou null se não há nada abrindo. */
+  function opening(st) {
+    const n = st.news;
+    if (!n || n.how !== 'dig') return null;
+    if (S.dig.id !== n.id) {
+      // Dois cavaram juntos nas mesmas ilhas, e vale a cavada do outro: a abertura não recomeça.
+      // Abriu a página com a cavada já feita: vai direto ao resultado.
+      const key = `${st.step}:${n.list}`;
+      S.dig = { id: n.id, key, at: S.dig.key === key ? S.dig.at : S.watching ? performance.now() : -Infinity };
+    }
+    const shown = Math.floor((performance.now() - openingAt(0)) / OPEN_EACH) + 1;
+    return shown > n.opened ? null : Math.max(0, shown);
   }
 
   /** Quanto falta de areia (ms), ou null. Conta de quando este celular viu a ampulheta virar. */
@@ -263,18 +292,23 @@
   const LETTER = { I: 0.2, J: 0.2, '-': 0.33, L: 0.35, F: 0.37, E: 0.38, T: 0.38, Z: 0.38, S: 0.39, P: 0.4, M: 0.55, W: 0.61 };
   const widthOf = (word) => [...word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()].reduce((sum, c) => sum + (LETTER[c] || 0.44), 0);
 
+  /** Como foi a última cavada. */
+  function dugText(st) {
+    const { team } = st.news;
+    const dug = dugIn(st.news);
+    const good = dug.filter((i) => st.islands[i].kind === team).length;
+    const [hit, miss] = st.mode === 'coop' ? ['Vocês acertaram', 'Vocês erraram'] : [`O ${TEAM[team].name} acertou`, `O ${TEAM[team].name} errou`];
+    const all = dug.length === 1 ? `em ${wordOf(st, dug[0])}` : `as ${dug.length}`;
+    if (!good) return `${miss} ${all}.`;
+    return good === dug.length ? `${hit} ${all}!` : `${hit} ${good} de ${dug.length}.`;
+  }
+
   /** O que acabou de acontecer, em uma frase. */
   function newsText(st) {
     const n = st.news;
     if (!n) return '';
     const who = nameOf(st, n.by);
-    if (n.how === 'dig') {
-      const w = wordOf(st, n.i);
-      if (n.end === 'deserta') return `${who} cavou em ${w}: ilha deserta.`;
-      if (n.end === 'rival') return `${who} cavou em ${w}: tesouro do ${TEAM[K.other(n.team)].name}!`;
-      return `${who} achou tesouro em ${w}!`;
-    }
-    if (n.how === 'stop') return st.mode === 'coop' ? 'Vocês pararam.' : `A tripulação do ${TEAM[n.team].name} parou.`;
+    if (n.how === 'dig') return dugText(st);
     if (n.how === 'invalid') return `${who} não aceitou a dica do ${TEAM[n.team].name}.`;
     if (n.how === 'mark') return st.mode === 'coop' ? `O ${TEAM.B.name} levou o tesouro de ${wordOf(st, n.i)}.` : `${who} abriu ${wordOf(st, n.i)}: tesouro do ${TEAM[n.team].name}.`;
     return `${who} não abriu nenhuma ilha.`;
@@ -301,61 +335,88 @@
     const who = nameOf(st, st.chief.id);
     const crew = TEAM[st.turn].name;
     const rival = st.mode === 'coop' && TEAM.B.name;
+    const marked = st.aims.length;
     if (st.phase === 'mark') {
       if (st.mark.mine) return rival ? `Que tesouro o ${rival} leva?` : 'Abra uma ilha sua, se quiser';
       return rival ? `O ${rival} vai levar um tesouro` : `${who} pode abrir uma ilha`;
     }
     if (st.speak) return 'Sua vez de falar a dica';
-    if (!st.digs) return st.canDig ? `Escute a dica de ${who}` : `Vez do ${crew}`;
-    return st.canDig ? 'Cavar mais ou parar?' : `${crew} cavando`;
+    if (marked) return plural(marked, 'ilha marcada', 'ilhas marcadas');
+    return st.canDig ? `Escute a dica de ${who}` : `Vez do ${crew}`;
   }
 
-  /** A tábua entre o placar e o mar: a vez, o que já acharam nela e a última novidade. */
+  /** A tábua enquanto as ilhas abrem: certo ou errado, uma de cada vez. */
+  function openingView(st) {
+    const { team, list } = st.news;
+    const i = list[st.opening - 1];
+    const kind = i === undefined ? null : st.islands[i].kind;
+    const title = !kind ? 'Cavando…' : kind === team ? 'Acertou!' : kind === K.KRAKEN ? 'O Kraken!' : 'Errou!';
+    const text = !kind ? plural(list.length, 'ilha marcada', 'ilhas marcadas')
+      : kind === K.KRAKEN ? `Era em ${wordOf(st, i)} que ele dormia.`
+      : `${wordOf(st, i)}: ${KIND[kind]}.`;
+    return `
+      <section class="tabua ${TEAM[team].cls}">
+        <div class="tabua-txt"><p class="agora">${title}</p><p class="aviso">${text}</p></div>
+      </section>`;
+  }
+
+  /** A tábua entre o placar e o mar: a vez e a última novidade. */
   function boardView(st) {
+    if (st.opening !== undefined) return openingView(st);
     const news = newsText(st) || (st.mode === 'times' && st.phase === 'dig' ? `O ${TEAM[st.starts].name} começa e tem 1 a mais.` : '');
-    const found = st.digs ? `<span class="achados" role="img" aria-label="${plural(st.digs, 'tesouro', 'tesouros')} nesta vez">${icone(st.turn).repeat(st.digs)}</span>` : '';
     const left = sandLeft(st);
     const sand = left > 0
       ? `<span class="areia on">${icone('areia')}<span data-sand>${clock(left)}</span></span>`
       : `<button class="areia${left === 0 ? ' fim' : ''}" data-action="sand" aria-label="Virar a ampulheta de 1 minuto">${icone('areia')}${left === 0 ? '<span>Tempo!</span>' : ''}</button>`;
     return `
       <section class="tabua ${TEAM[st.turn].cls}">
-        <div class="tabua-txt"><p class="agora">${nowText(st)}${found}</p>${news ? `<p class="aviso">${news}</p>` : ''}</div>
+        <div class="tabua-txt"><p class="agora">${nowText(st)}</p>${news ? `<p class="aviso">${news}</p>` : ''}</div>
         ${sand}
       </section>`;
   }
 
+  /** Selo de uma ilha marcada: o número dela na fila ou, depois de aberta, se foi acerto ou erro. */
+  const seal = (n, good) => (good === undefined ? `<i class="selo">${n}</i>` : `<i class="selo ${good ? 'certo' : 'errado'}">${icone(good ? 'certo' : 'errado')}</i>`);
+
   /** Uma ilha. Só vira botão quando este celular pode mexer nela agora. */
-  function isleView(st, x, { map, chosen, fresh }) {
+  function isleView(st, x, { map, chosen, fresh, next, dug }) {
     const kind = x.open || map ? x.kind : null;
     const longest = Math.max(...x.word.replace(/-/g, '- ').split(/\s+/).map(widthOf)).toFixed(2); // quebra no espaço e no hífen
     const can = !x.open && ((st.canDig && !st.mark) || (st.mark && st.mark.mine && map && kind === st.mark.side));
-    const others = x.aims.filter((id) => id !== st.me);
+    const good = kind === (st.news && st.news.team);
     const cls = ['ilha'];
     if (x.open) cls.push('aberta');
-    if (chosen) cls.push('mira');
+    if (chosen || (x.order && !x.open)) cls.push('mira');
+    if (dug || x.order) cls.push('alvo');
+    if (dug && !good) cls.push('errada');
     if (fresh) cls.push('nova');
-    const label = `${x.word}${kind ? `, ${KIND[kind]}` : ''}${x.open ? ', aberta' : ''}`;
+    if (next) cls.push('cavando');
+    const label = [x.word, kind && KIND[kind], x.open && 'aberta', dug && (good ? 'acertou' : 'errou'), !x.open && x.order && `marcada, número ${x.order}`].filter(Boolean).join(', ');
     const inner = `
       ${terra(x.i)}${kind ? icone(kind) : ''}<span class="pal">${h(x.word)}</span>
-      ${others.length ? `<span class="miras">${others.slice(0, 3).map((id) => `<i title="${nameOf(st, id)}">${h((st.people[id] || '?').trim().charAt(0).toUpperCase())}</i>`).join('')}${others.length > 3 ? `<i>+${others.length - 3}</i>` : ''}</span>` : ''}`;
+      ${dug ? seal(0, good) : x.order && !x.open ? seal(x.order) : ''}`;
     const attrs = `class="${cls.join(' ')}" ${kind ? `data-k="${kind}"` : ''} style="--l:${longest}"`;
     return can
-      ? `<button type="button" ${attrs} data-action="isle" data-i="${x.i}" aria-pressed="${chosen}" aria-label="${h(label)}">${inner}</button>`
+      ? `<button type="button" ${attrs} data-action="isle" data-i="${x.i}" aria-pressed="${chosen || !!x.order}" aria-label="${h(label)}">${inner}</button>`
       : `<div ${attrs} role="img" aria-label="${h(label)}">${inner}</div>`;
   }
 
   function seaView(st) {
     const map = mapOn(st);
     const mine = picked(st);
-    const key = st.news && st.news.i != null ? `${st.games}:${st.news.i}` : null;
-    const fresh = key && key !== S.seen ? st.news.i : null;
+    const { news, opening: shown } = st;
+    const dug = dugIn(news);
+    // a ilha que acabou de abrir: a de agora, na fila, ou a que o capitão abriu
+    const last = shown !== undefined ? dug[shown - 1] : news && news.how === 'mark' ? news.i : undefined;
+    const key = last === undefined ? null : `${st.games}:${last}`;
+    const fresh = key && key !== S.seen ? last : null;
     S.seen = key || S.seen;
     const cls = ['mar'];
     if (map && st.phase !== 'end') cls.push('mapa');
     if (st.phase === 'end') cls.push('fim');
+    if (shown !== undefined) cls.push('abrindo');
     return `<section class="${cls.join(' ')}" aria-label="${map ? 'Ilhas, com o mapa à mostra' : 'Ilhas'}">${st.islands
-      .map((x) => isleView(st, x, { map, chosen: mine === x.i, fresh: fresh === x.i }))
+      .map((x) => isleView(st, x, { map, chosen: mine === x.i, fresh: fresh === x.i, next: shown !== undefined && dug[shown] === x.i, dug: x.open && dug.includes(x.i) }))
       .join('')}</section>`;
   }
 
@@ -379,17 +440,18 @@
           <li>Duas tripulações, <b>Barba Ruiva</b> e <b>Barba Azul</b>, cada pessoa no seu celular. Cada uma tem um <b>capitão</b>.</li>
           <li>São 25 ilhas, cada uma com uma palavra. Só os capitães veem o <b>mapa</b> que diz o que há em cada uma.</li>
           <li>Na sua vez, o capitão fala em voz alta <b>uma palavra e um número</b>. A palavra lembra as ilhas; o número diz quantas são. Para MANGA e BANANA: “fruta, 2”.</li>
-          <li>A tripulação conversa, toca numa ilha e <b>cava</b>. Achou tesouro, pode cavar outra, até o número da dica mais uma, ou <b>parar</b> quando quiser. Quem faz essa conta são vocês.</li>
+          <li>A tripulação conversa e <b>marca todas as ilhas</b> que acha que são, até o número da dica mais uma. Quem faz essa conta são vocês.</li>
+          <li>Uma pessoa toca em <b>Cavar</b>, e as ilhas abrem uma por uma, na ordem das marcas, mostrando os acertos e os erros. Depois, a vez passa.</li>
           <li>Vence quem achar primeiro todos os seus tesouros. Quem começa tem 9; a outra tripulação, 8.</li>
         </ol>
         <ul class="legenda">
           <li data-k="A">${icone('A')}Tesouro do Barba Ruiva</li>
-          <li data-k="B">${icone('B')}Tesouro do Barba Azul. Cavou no do rival? Passa a vez, e o tesouro é dele.</li>
-          <li data-k="N">${icone('N')}Ilha deserta (são 7): passa a vez.</li>
-          <li data-k="K">${icone('K')}Kraken (é 1 só): quem cavar ali perde na hora.</li>
+          <li data-k="B">${icone('B')}Tesouro do Barba Azul. Cavou no do rival? O tesouro é dele.</li>
+          <li data-k="N">${icone('N')}Ilha deserta (são 7): não vale nada.</li>
+          <li data-k="K">${icone('K')}Kraken (é 1 só): quem cavar ali perde na hora, e o resto nem abre.</li>
         </ul>
         <p><b>Sobre as dicas.</b> Vale o sentido, não a letra nem a rima. Não pode ser uma palavra que ainda está na mesa, nem parte dela. Na dúvida, quem decide é o capitão da outra tripulação: se ele tocar em “Essa dica não vale”, a vez passa e ele pode abrir uma ilha sua.</p>
-        <p><b>0 e ∞.</b> Zero quer dizer “nenhuma das nossas tem a ver com isso”; ∞, “cavem à vontade”. Nos dois, não há limite de ilhas.</p>
+        <p><b>0 e ∞.</b> Zero quer dizer “nenhuma das nossas tem a ver com isso”; ∞, “marquem à vontade”. Nos dois, não há limite de ilhas.</p>
         <p><b>Demorou?</b> Qualquer pessoa pode virar a ampulheta de 1 minuto. Ela só avisa que o tempo acabou, não tira a vez de ninguém.</p>
         <p><b>Pouca gente?</b> Com 3, são dois capitães e uma pessoa que cava pelos dois. De 2 em diante, dá para jogar todo mundo junto contra um rival de mentira.</p>
       </details>`;
@@ -504,12 +566,18 @@
 
   // ---------- a partida ----------
 
+  /** No rodapé, enquanto as ilhas abrem: a fila das marcas, cada uma virando certo ou errado. */
+  function queueView(st) {
+    const { team, list } = st.news;
+    return `<p class="fila${list.length > 7 ? ' longa' : ''}" aria-hidden="true">${list.map((i, k) => (k < st.opening ? seal(0, st.islands[i].kind === team) : seal(k + 1))).join('')}</p>`;
+  }
 
   /** Rodapé: o que esta pessoa pode fazer agora. */
   function gameDock(st) {
     const coop = st.mode === 'coop';
     const link = (action, label) => `<button class="link" data-action="${action}">${label}</button>`;
     const lines = (main, ...links) => dock(`${main}${links.some(Boolean) ? `<div class="links">${links.filter(Boolean).join('')}</div>` : ''}`);
+    if (st.opening !== undefined) return lines(queueView(st), mapOn(st) ? link('mapHide', 'Esconder o mapa') : '');
     const { chief } = st;
     const gone = `${h(chief.name)} ${chief.left ? 'saiu' : 'sumiu'}`;
     const quit = st.stuck && isHost(st) ? link('finish', 'Encerrar a partida') : '';
@@ -536,13 +604,14 @@
     }
 
     if (st.canDig) {
-      const i = picked(st);
-      const go = i === null
-        ? '<button class="btn btn-go" disabled>Toque numa ilha</button>'
-        : `<button class="btn btn-go" data-action="dig">${icone('pa')}Cavar em ${h(st.islands[i].word)}</button>`;
-      const note = st.canStop
-        ? '<button class="btn btn-line" data-action="stop">Parar por aqui</button>'
-        : `<p class="nota">${halt ? `${halt}.` : st.forOther ? `Você cava pelas duas tripulações. Agora, pelo ${TEAM[st.turn].name}.` : 'Combinem em voz alta: um toque vale por todos.'}</p>`;
+      const n = st.aims.length;
+      const go = n
+        ? `<button class="btn btn-go" data-action="dig">${icone('pa')}${n === 1 ? `Cavar em ${h(st.islands[st.aims[0]].word)}` : `Cavar nas ${n} ilhas`}</button>`
+        : '<button class="btn btn-go" disabled>Toque nas ilhas</button>';
+      const note = `<p class="nota">${halt ? `${halt}.`
+        : n ? 'Marquem todas antes de cavar: depois, a vez passa.'
+        : st.forOther ? `Você cava pelas duas tripulações. Agora, pelo ${TEAM[st.turn].name}.`
+        : 'Combinem em voz alta: a marca de um vale por todos.'}</p>`;
       return lines(go + note, st.canHelm ? link('helm', `${gone}? Assumir o mapa`) : '', quit);
     }
     if (st.canHelm && st.phase === 'mark') {
@@ -570,16 +639,16 @@
   function endText(st) {
     const { winner, why, team } = st.result;
     const n = st.news;
-    const dig = n && n.i != null ? `${nameOf(st, n.by)} cavou em ${wordOf(st, n.i)}` : '';
+    const last = n && n.how === 'dig' ? wordOf(st, n.list[n.opened - 1]) : ''; // a ilha que acabou com a partida
     const coop = st.mode === 'coop';
     if (why === 'encerrada') return ['Partida encerrada', 'Aqui está o mapa.'];
-    if (why === 'kraken') return ['O Kraken acordou!', coop ? `${dig}, e o navio foi para o fundo.` : `${dig}. O navio do ${TEAM[team].name} afundou, e o ${TEAM[winner].name} venceu.`];
+    if (why === 'kraken') return ['O Kraken acordou!', `Ele dormia em ${last}${coop ? ', e o navio de vocês foi para o fundo.' : `. O navio do ${TEAM[team].name} afundou, e o ${TEAM[winner].name} venceu.`}`];
     if (coop && winner === 'A') return ['O tesouro é de vocês!', `${st.left.B === 1 ? 'Faltava 1 tesouro' : `Faltavam ${st.left.B} tesouros`} para o rival. ${COOP_TEXT[st.left.B] || ''}`];
     if (coop) return [`O ${TEAM.B.name} chegou antes`, 'Ele levou os 8 tesouros dele. Mais uma?'];
     const title = `${TEAM[winner].name} venceu!`;
-    if (why === 'presente') return [title, `${dig}: era o último tesouro do rival.`];
+    if (why === 'presente') return [title, `O ${TEAM[team].name} cavou em ${last}, e era o último tesouro do rival.`];
     if (why === 'multa') return [title, `A dica do rival não valeu, e ${wordOf(st, n.i)} era o último tesouro.`];
-    return [title, `${dig} e achou o último dos ${winner === st.starts ? K.FIRST : K.SECOND} tesouros.`];
+    return [title, `O último dos ${winner === st.starts ? K.FIRST : K.SECOND} tesouros estava em ${last}.`];
   }
 
   function endView(st) {
@@ -630,7 +699,11 @@
   }
 
   function render() {
-    const st = S.state;
+    const shown = S.state ? opening(S.state) : null;
+    const st = shown === null ? S.state : K.unveil(S.state, shown);
+    S.onScreen = st;
+    clearTimeout(openTimer);
+    if (shown !== null) openTimer = setTimeout(render, Math.max(20, openingAt(shown) - performance.now()));
     const active = document.activeElement;
     const focusKey = $app.contains(active) ? focusSelector(active) : null;
     const sel = active && active.dataset.draft ? [active.selectionStart, active.selectionEnd] : null;
@@ -648,12 +721,20 @@
       key = 'loading';
       html = `<div class="loading"><p>${S.room.found === 'searching' ? 'Procurando a sala' : 'Entrando na sala'}…</p><button class="btn btn-line" data-action="cancelSearch">Voltar</button></div>`;
     } else {
-      key = `${st.phase}:${st.step}`;
+      key = shown === null ? `${st.phase}:${st.step}` : `abre:${st.news.id}`;
       html = gameView(st);
     }
     const changed = key !== S.screenKey;
     S.screenKey = key;
     if (changed && st) S.busyUntil = Date.now() + SETTLE_MS;
+    const aims = st ? st.aims : [];
+    if (aims.join() !== S.aims.join()) {
+      // O segundo toque de um toque duplo, ou o de quem queria a mesma ilha e chegou junto, tiraria a marca.
+      const until = Date.now() + (S.tapping ? TWICE_MS : SETTLE_MS);
+      for (const i of [...S.aims, ...aims]) if (S.aims.includes(i) !== aims.includes(i)) S.fresh[i] = until;
+      if (!S.tapping) S.aimsUntil = until;
+    }
+    S.aims = aims;
 
     // a partida andou com uma pergunta aberta: ela não vale mais
     document.querySelectorAll('dialog.ask-dialog[data-at]').forEach((d) => {
@@ -662,7 +743,9 @@
     const { dataset } = document.documentElement;
     dataset.screen = !st ? 'home' : live(st) ? 'game' : st.phase;
     dataset.turn = st && live(st) ? st.turn : '';
-    dataset.awake = st && st.phase === 'end' && st.result.why === 'kraken' ? '1' : '';
+    const last = shown ? st.islands[st.news.list[shown - 1]].kind : null; // o que saiu na ilha que abriu agora
+    const awake = !!st && (last === K.KRAKEN || (st.phase === 'end' && st.result.why === 'kraken'));
+    dataset.awake = awake ? '1' : '';
     $app.innerHTML = html;
     if (changed) {
       const top = $app.querySelector('.hero, .espera, .final');
@@ -683,11 +766,10 @@
     S.watching = !!st;
     const need = !!st && needsMe(st);
     document.title = !st ? 'Kraken' : need ? '• Sua vez — Kraken' : `Sala ${st.code} — Kraken`;
-    if (changed && st) {
-      if (dataset.awake) buzz([220, 90, 420]);
-      else if (need && !S.lastNeed) buzz(40);
-    }
-    S.lastNeed = need;
+    if (awake && !S.awake) buzz([220, 90, 420]);
+    else if (shown && shown !== S.shown) buzz(last === st.news.team ? 40 : [50, 50, 50]);
+    else if (changed && need && !S.lastNeed) buzz(40);
+    Object.assign(S, { awake, shown, lastNeed: need });
   }
 
   // A ampulheta: atualiza só o relógio; quando a areia acaba, redesenha e avisa. Ninguém é cortado.
@@ -844,19 +926,16 @@
       case 'isle':
         pick(st, Number(el.dataset.i));
         break;
-      case 'dig': {
-        const i = picked(st);
-        if (i === null) return;
-        clearTimeout(aimTimer);
-        if (act('dig', { i })) buzz(20);
+      case 'dig':
+        if (Date.now() < S.aimsUntil) toast('As marcas mudaram agora mesmo. Confira e cave de novo.');
+        else if (act('dig', { list: st.aims })) buzz(20);
         break;
-      }
       case 'finish':
         endMatch();
         break;
 
       default:
-        act(a); // start, lobby, captain, shuffleTeams, sand, stop
+        act(a); // start, lobby, captain, shuffleTeams, sand
     }
   });
 

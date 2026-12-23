@@ -117,6 +117,8 @@
     K: `<path d="${braco({ x: 7.5, y: 24, ang: -98, len: 36, w: 9.5, bend: 0.55, curl: 5.6, p: 2.3 }).d}"/>`,
     pa: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.6"><path d="M18.8 5.2L11 13M15.8 2.2l6 6"/></g><path d="M7.2 10.8l6 6c.6.6.5 1.4 0 2C10.8 21.4 7.4 22.5 2 22c-.5-5.4.6-8.8 3.2-11.2.6-.5 1.4-.6 2 0Z"/>',
     mapa: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 6l6-2.5 6 2.5 6-2.5V18l-6 2.5L9 18l-6 2.5ZM9 3.5V18M15 6v14.5"/>',
+    certo: '<path fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" d="M5 12.8l4.8 4.7L19 7.2"/>',
+    errado: '<path fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
     olho: '<path fill="none" stroke="currentColor" stroke-width="2" d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     areia: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M5 2.5h14M5 21.5h14M7 2.5c0 5 3 6.5 5 9.5 2-3 5-4.5 5-9.5M7 21.5c0-5 3-6.5 5-9.5 2 3 5 4.5 5 9.5"/><path d="M9 20.5c.5-2 1.8-3 3-4.5 1.2 1.5 2.5 2.5 3 4.5Z"/>',
   };

@@ -165,8 +165,6 @@ h1, h2, h3 { font-family: var(--titulo); font-weight: 900; line-height: 1.02; te
 .tabua { display: flex; align-items: center; gap: 8px; min-height: 68px; padding: 8px 10px 9px 12px; border-radius: 0 0 12px 12px; background: var(--time); color: #fff; }
 .tabua-txt { flex: 1; min-width: 0; }
 .agora { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 21px; font-weight: 800; line-height: 1.15; }
-.achados { display: inline-flex; gap: 2px; }
-.achados .ic { width: 18px; height: 18px; }
 .aviso { margin-top: 3px; font-size: 15px; line-height: 1.25; text-wrap: pretty; }
 .areia { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 34px; padding: 0 7px; border: 0; background: none; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
 button.areia::before { content: ''; position: absolute; inset: -5px; }
@@ -188,9 +186,20 @@ button.ilha:active { filter: brightness(.94); }
 .mira { z-index: 1; transform: scale(1.07); }
 .mira .terra use { stroke: var(--ouro); stroke-width: 11px; }
 
-/* quem mais aponta para a ilha */
-.miras { position: absolute; right: -3px; bottom: -6px; display: flex; }
-.miras i { display: grid; place-items: center; min-width: 21px; height: 21px; margin-left: -5px; padding: 0 3px; border: 2px solid var(--mar); border-radius: 11px; background: var(--ouro); color: var(--tinta); font: 800 12px/1 var(--texto); }
+/* o selo da ilha marcada: o número na fila e, depois de aberta, acerto ou erro */
+.selo { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; border: 2px solid var(--mar); border-radius: 11px; background: var(--ouro); color: var(--tinta); font: 900 13px/1 var(--texto); }
+.selo.errado { background: var(--tinta); color: var(--areia); }
+.ilha .selo { position: absolute; top: -9px; right: -8px; }
+.ilha .selo .ic { width: 13px; height: 13px; margin: 0; }
+
+/* abrindo uma por uma: só interessam as marcadas */
+.abrindo .ilha:not(.alvo) { opacity: .45; }
+.fila { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px; min-height: 52px; }
+.fila .selo { min-width: 40px; height: 40px; border: 0; border-radius: 20px; font-size: 20px; }
+.fila .selo .ic { width: 24px; height: 24px; }
+.fila.longa { gap: 6px; }
+.fila.longa .selo { min-width: 30px; height: 30px; font-size: 16px; }
+.fila.longa .selo .ic { width: 18px; height: 18px; }
 
 /* o mapa do tesouro */
 .mapa { margin-top: 8px; padding: 12px 9px; border-radius: 5px 9px 4px 11px; background: radial-gradient(130% 90% at 50% 45%, var(--papel) 55%, #C79F5B); box-shadow: inset 0 0 0 1.5px rgba(90, 55, 15, .45); }
@@ -201,6 +210,7 @@ button.ilha:active { filter: brightness(.94); }
 .mapa .aberta { opacity: .6; color: var(--cor); }
 .mapa .aberta[data-k="N"] { color: #7A6741; }
 .mapa .aberta .terra use { fill: none; stroke: currentColor; }
+.mapa .aberta.alvo { opacity: 1; }
 .mapa .mira .terra use { stroke: var(--tinta); stroke-width: 9px; }
 
 /* fim: o mapa inteiro, com o que ficou fechado mais apagado */
@@ -238,7 +248,11 @@ button.ilha:active { filter: brightness(.94); }
 @keyframes cavou { 0% { transform: scale(.4) rotate(-14deg); } 60% { transform: scale(1.14) rotate(4deg); } 100% { transform: none; } }
 @keyframes emerge { from { transform: translateY(34%) scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes acena { 0%, 100% { transform: none; } 35% { transform: rotate(7deg); } 70% { transform: rotate(-5deg); } }
+@keyframes errou { 0%, 100% { transform: none; } 15%, 55% { transform: translateX(-5px) rotate(-3deg); } 35%, 75% { transform: translateX(5px) rotate(3deg); } }
+@keyframes cavando { 0%, 100% { transform: scale(1.07) rotate(-2.5deg); } 50% { transform: scale(1.07) rotate(2.5deg); } }
 .nova { animation: cavou .5s cubic-bezier(.3, .9, .4, 1.2); z-index: 1; }
+.nova.errada { animation: errou .5s ease-in-out; }
+.cavando { animation: cavando .3s ease-in-out infinite; }
 .final.enter .bicho { animation: emerge .9s cubic-bezier(.2, .8, .3, 1) backwards; }
 .final.enter .bracos > g { animation: acena 2.4s ease-in-out .5s 2; }
 

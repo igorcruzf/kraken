@@ -5,14 +5,17 @@ Jogo de palavras em dois times para jogar presencialmente, cada pessoa no seu ce
 São 25 ilhas, cada uma com uma palavra. Duas tripulações, a do **Barba Ruiva** e a do **Barba Azul**, procuram os seus tesouros. Só os dois **capitães** veem o mapa que diz o que há em cada ilha: 9 tesouros de quem começa, 8 da outra tripulação, 7 ilhas desertas e 1 onde dorme o **Kraken**.
 
 1. Na sua vez, o capitão fala em voz alta **uma palavra e um número**. A palavra lembra as ilhas, e o número diz quantas são: para MANGA e BANANA, "fruta, 2".
-2. A tripulação conversa, toca numa ilha e **cava**. Uma pessoa só confirma.
-   - Tesouro seu: pode cavar outra, até o número da dica mais uma, ou parar quando quiser.
-   - Ilha deserta: passa a vez.
-   - Tesouro do rival: passa a vez, e o tesouro é dele.
-   - Kraken: a tripulação perde na hora.
-3. Vence quem achar primeiro todos os seus tesouros.
+2. A tripulação conversa e **marca todas as ilhas** que acha que são, até o número da dica mais uma. As marcas são de todos: qualquer um da tripulação põe ou tira.
+3. Uma pessoa toca em **Cavar**, e as ilhas abrem **uma por uma**, na ordem das marcas, mostrando os acertos e os erros. Errar uma não fecha as outras. Depois, a vez passa.
+   - Tesouro seu: acertou.
+   - Ilha deserta: errou, e não vale nada.
+   - Tesouro do rival: errou, e o tesouro é dele.
+   - Kraken: a tripulação perde na hora, e o resto nem abre.
+4. Vence quem achar primeiro todos os seus tesouros.
 
-**A dica é falada.** Ninguém digita nem toca o que já disse em voz alta: o app não sabe qual foi a dica nem conta quantas ilhas ainda dá para cavar. Isso é da mesa.
+É de propósito diferente do *Codenames*, em que o time abre uma palavra por vez e o primeiro erro encerra a rodada.
+
+**A dica é falada.** Ninguém digita nem toca o que já disse em voz alta: o app não sabe qual foi a dica nem limita quantas ilhas a tripulação marca. Isso é da mesa.
 
 **Dica que não vale** (letra, rima, palavra que está na mesa ou parte dela): quem decide é o capitão da outra tripulação. Se ele tocar em "Essa dica não vale", a vez passa e ele pode abrir uma ilha sua.
 
@@ -35,6 +38,8 @@ Site 100% estático (GitHub Pages). A partida não mora em nenhum celular espec�
 - na aba **Mesa**, dá para passar a organização, encerrar a partida, e votar para tirar alguém: sai com os votos de metade da mesa (pelo menos 2).
 
 O mapa vai para todos os aparelhos, como o resto da partida; quem esconde é a tela (`viewFor`, em `game.js`). Entre amigos, na mesma mesa, basta.
+
+Cavar é um evento só, e as regras já sabem o resultado de todas as ilhas marcadas. Abrir uma por uma é da tela: cada celular conta o tempo sozinho e, enquanto isso, mostra a partida como `unveil` (em `game.js`) diz, sem adiantar o placar, a vez nem o vencedor.
 
 | Arquivo | O que faz |
 |---|---|

@@ -1,6 +1,6 @@
 // Kraken: regras pelo log de eventos da biblioteca de salas (sem rede).
 const test = require('node:test');
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const Salas = require('../vendor/salas.js');
 const TEMAS = require('../palavras.js');
 const K = require('../game.js');
@@ -31,11 +31,13 @@ function table(names, seed = '') {
     cap: (team = t.st.turn) => t.st.captains[team],
     digger: () => t.ids.find((id) => t.d.roster.get(id) && t.view(id).canDig),
     /** Uma ilha fechada com este conteúdo (de quem é a vez: 'mine'; do outro: 'theirs'). */
-    island(kind) {
+    island(kind, skip = []) {
       const k = kind === 'mine' ? t.st.turn : kind === 'theirs' ? K.other(t.st.turn) : kind;
-      return t.st.key.split('').findIndex((x, i) => x === k && !t.st.open[i]);
+      return t.st.key.split('').findIndex((x, i) => x === k && !t.st.open[i] && !skip.includes(i));
     },
-    dig: (kind) => t.act(t.digger(), 'dig', { i: t.island(kind) }),
+    /** Uma fila de ilhas fechadas com estes conteúdos, sem repetir. */
+    row: (...kinds) => kinds.reduce((list, kind) => [...list, t.island(kind, list)], []),
+    dig: (...kinds) => t.act(t.digger(), 'dig', { list: t.row(...kinds) }),
   };
   push('$create', ids[0], {});
   ids.forEach((id, i) => push('$join', id, { name: names[i] }));
@@ -84,107 +86,177 @@ test('quem viu o mapa não cava, e a outra tripulação espera a vez', () => {
   const rival = t.cap(K.other(t.st.turn));
   assert.equal(t.view(t.cap()).speak, true, 'o capitão da vez fala a dica');
   assert.equal(t.view(rival).speak, false);
-  assert.throws(() => t.act(t.cap(), 'dig', { i: 0 }), /Quem viu o mapa/);
   const outsider = t.ids.find((id) => t.st.teams[id] !== t.st.turn && !t.st.saw.includes(id));
-  assert.throws(() => t.act(outsider, 'dig', { i: 0 }), /outra tripulação/);
-  t.dig('mine');
-  assert.equal(t.view(t.cap()).speak, false, 'a dica já foi');
-});
-
-test('achando tesouro, a tripulação continua: quem conta até o número da dica é a mesa', () => {
-  const t = four();
-  const first = t.st.turn;
-  for (let k = 0; k < 8; k++) {
-    t.dig('mine');
-    assert.equal(t.st.turn, first);
-    assert.equal(t.st.digs, k + 1);
+  for (const [type, data] of [['dig', { list: [0] }], ['aim', { i: 0, on: true }]]) {
+    assert.throws(() => t.act(t.cap(), type, data), /Quem viu o mapa/);
+    assert.throws(() => t.act(outsider, type, data), /outra tripulação/);
   }
-  assert.equal(t.st.phase, 'dig');
-  t.dig('mine');
-  assert.deepEqual(t.st.result, { winner: first, why: 'tesouros', team: first });
+  t.act(t.digger(), 'aim', { i: 0, on: true });
+  assert.equal(t.view(t.cap()).speak, false, 'já estão marcando: a dica foi dada');
 });
 
-test('parar só depois de cavar uma', () => {
+test('as marcadas abrem todas, na ordem: errar uma não fecha as outras', () => {
   const t = four();
   const first = t.st.turn;
-  assert.equal(t.view(t.digger()).canStop, false);
-  assert.throws(() => t.act(t.digger(), 'stop'), /pelo menos uma/);
-  t.dig('mine');
-  t.act(t.digger(), 'stop');
+  const list = t.row('mine', 'N', 'theirs', 'mine');
+  t.act(t.digger(), 'dig', { list });
+  assert.deepEqual([t.st.news.list, t.st.news.opened, t.st.news.team], [list, 4, first]);
+  assert.deepEqual(t.st.open.flatMap((o, i) => (o ? [i] : [])), [...list].sort((a, b) => a - b));
+  assert.equal(t.view('ana').left[first], 7);
+  assert.equal(t.view('ana').left[K.other(first)], 7, 'o tesouro do rival fica com ele');
   assert.equal(t.st.turn, K.other(first));
-  assert.equal(t.st.news.end, 'parou');
 });
 
-test('ilha deserta passa a vez; tesouro do rival passa a vez e conta para ele', () => {
+test('depois de cavar a vez passa, mesmo acertando tudo', () => {
   const t = four();
   const first = t.st.turn;
-  t.dig('N');
+  t.dig('mine');
   assert.equal(t.st.turn, K.other(first));
-  assert.equal(t.st.news.end, 'deserta');
-  assert.equal(t.st.digs, 0);
-  const before = t.view('ana').left[first];
-  t.dig('theirs');
-  assert.equal(t.view('ana').left[first], before - 1);
+  t.dig('mine', 'mine', 'mine');
   assert.equal(t.st.turn, first);
-  assert.equal(t.st.news.end, 'rival');
+  assert.equal(t.st.phase, 'dig');
 });
 
-test('Kraken: quem cavou perde na hora e o mapa aparece para todos', () => {
+test('só cava uma fila de ilhas fechadas, sem repetir e com pelo menos uma', () => {
+  const t = four();
+  const [open] = t.row('N');
+  t.dig('N');
+  const [a, b] = t.row('mine', 'mine');
+  for (const list of [undefined, null, [], 'a']) assert.throws(() => t.act(t.digger(), 'dig', { list }), /pelo menos uma/);
+  assert.throws(() => t.act(t.digger(), 'dig', { list: [a, b, a] }), /repetida/);
+  assert.throws(() => t.act(t.digger(), 'dig', { list: [a, open] }), /já foi aberta/);
+  for (const bad of [-1, 25, 1.5, null, '3']) assert.throws(() => t.act(t.digger(), 'dig', { list: [a, bad] }), /inválida/);
+  assert.equal(t.st.open.filter(Boolean).length, 1, 'fila recusada não abre nada');
+});
+
+test('Kraken: quem cavou perde na hora, o resto da fila nem abre e o mapa aparece para todos', () => {
   const t = four();
   const first = t.st.turn;
-  t.dig('K');
+  const list = t.row('mine', 'K', 'mine', 'N');
+  t.act(t.digger(), 'dig', { list });
   assert.equal(t.st.phase, 'end');
   assert.deepEqual(t.st.result, { winner: K.other(first), why: 'kraken', team: first });
   assert.equal(t.st.wins[K.other(first)], 1);
+  assert.deepEqual([t.st.news.list, t.st.news.opened], [list, 2]);
+  assert.deepEqual(list.map((i) => t.st.open[i]), [true, true, false, false]);
   assert.ok(t.view('caio').islands.every((x) => x.kind));
+});
+
+test('quem completa os tesouros vence ali mesmo: o Kraken que vinha depois não abre', () => {
+  const t = four();
+  const first = t.st.turn;
+  t.dig(...Array(9).fill('mine'), 'K');
+  assert.deepEqual(t.st.result, { winner: first, why: 'tesouros', team: first });
+  assert.equal(t.st.news.opened, 9);
+  assert.equal(t.st.open[t.st.key.indexOf('K')], false);
 });
 
 test('o último tesouro vale mesmo quando é o rival que cava', () => {
   const t = four();
   const first = t.st.turn;
-  for (let k = 0; k < 8; k++) t.dig('mine');
-  t.act(t.digger(), 'stop');
-  t.dig('theirs');
+  t.dig(...Array(8).fill('mine'));
+  t.dig('mine', 'theirs', 'mine');
   assert.deepEqual(t.st.result, { winner: first, why: 'presente', team: K.other(first) });
+  assert.equal(t.st.news.opened, 2);
 });
 
-test('duas pessoas confirmando juntas não cavam duas ilhas', () => {
+test('duas pessoas confirmando juntas não cavam duas vezes', () => {
   const t = four();
   const { step } = t.st;
-  const a = t.island('mine');
-  t.act(t.digger(), 'dig', { i: a, step });
-  const b = t.island('mine');
-  assert.throws(() => t.act(t.digger(), 'dig', { i: b, step }), /já passou/);
-  assert.throws(() => t.act(t.digger(), 'dig', { i: a }), /já foi aberta/);
-  assert.equal(t.st.digs, 1);
+  t.act(t.digger(), 'dig', { list: t.row('mine'), step });
+  assert.throws(() => t.act(t.digger(), 'dig', { list: t.row('mine'), step }), /já passou/);
+  assert.equal(t.st.open.filter(Boolean).length, 1);
 });
 
-test('apontar: aparece para todos, some ao cavar, e só vale para quem cava', () => {
+test('marcar: uma fila só para a tripulação, na ordem dos toques, que todos veem', () => {
   const t = table(['Ana', 'Bia', 'Caio', 'Duda', 'Edu', 'Fe']);
   t.act('ana', 'start');
-  const crew = t.ids.filter((id) => t.view(id).canDig);
-  assert.equal(crew.length, 2);
-  const i = t.island('mine');
-  t.act(crew[0], 'aim', { i });
-  t.act(crew[1], 'aim', { i });
-  assert.deepEqual(t.view('ana').islands[i].aims, crew);
-  t.act(crew[1], 'aim', { i: null });
-  assert.deepEqual(t.view('ana').islands[i].aims, [crew[0]]);
-  assert.throws(() => t.act(t.cap(), 'aim', { i }), /Quem viu o mapa/);
-  t.act(crew[1], 'dig', { i });
-  assert.ok(t.view('ana').islands.every((x) => !x.aims.length));
+  const [one, two] = t.ids.filter((id) => t.view(id).canDig);
+  const [a, b, c] = t.row('mine', 'mine', 'N');
+  t.act(one, 'aim', { i: a, on: true });
+  t.act(two, 'aim', { i: b, on: true });
+  t.act(two, 'aim', { i: a, on: true }); // os dois tocaram na mesma ilha: continua marcada, uma vez só
+  t.act(one, 'aim', { i: c, on: true });
+  for (const id of t.ids) {
+    const v = t.view(id);
+    assert.deepEqual(v.aims, [a, b, c]);
+    assert.deepEqual([a, b, c].map((i) => v.islands[i].order), [1, 2, 3]);
+    assert.equal(v.islands.filter((x) => x.order).length, 3);
+  }
+  t.act(two, 'aim', { i: a, on: false }); // um tira a marca do outro, e a fila anda
+  t.act(one, 'aim', { i: a, on: false });
+  assert.deepEqual([a, b, c].map((i) => t.view('ana').islands[i].order), [0, 1, 2]);
+  assert.throws(() => t.act(one, 'aim', { i: 25, on: true }), /inválida/);
+
+  // vale a fila de quem confirmou, mesmo que alguém tenha mexido um instante antes
+  t.act(two, 'dig', { list: [b] });
+  assert.deepEqual([a, b, c].map((i) => t.st.open[i]), [false, true, false]);
+  assert.deepEqual(t.view('ana').aims, [], 'a próxima vez começa sem marcas');
+  assert.throws(() => t.act(t.digger(), 'aim', { i: b, on: true }), /já foi aberta/);
+});
+
+test('abrindo uma por uma: a tela não adianta o que ainda vai abrir', () => {
+  const t = four();
+  const first = t.st.turn;
+  const rival = K.other(first);
+  const caps = { ...t.st.captains };
+  const list = t.row('mine', 'theirs', 'K', 'N');
+  t.act(t.digger(), 'dig', { list });
+  assert.equal(t.st.phase, 'end');
+  for (const id of t.ids) {
+    const full = t.view(id);
+    for (let shown = 0; shown <= t.st.news.opened; shown++) {
+      const v = K.unveil(full, shown);
+      const seen = list.slice(0, shown);
+      assert.deepEqual([v.phase, v.turn, v.result, v.mark, v.opening], ['dig', first, null, null, shown]);
+      assert.deepEqual(v.left, { [first]: shown > 0 ? 8 : 9, [rival]: shown > 1 ? 7 : 8 });
+      assert.deepEqual(v.islands.filter((x) => x.open).map((x) => x.i), [...seen].sort((a, b) => a - b));
+      assert.deepEqual(list.map((i) => v.islands[i].order), [1, 2, 3, 4], 'as marcas ficam, mesmo as que não vão abrir');
+      const kinds = v.islands.filter((x) => x.kind).length;
+      const captain = [caps.A, caps.B].includes(id);
+      assert.equal(v.captain, captain ? K.TEAMS.find((x) => caps[x] === id) : null);
+      assert.equal(kinds, captain ? 25 : shown, `${id} com ${shown} abertas`);
+      assert.ok(!v.canDig && !v.speak && !v.canInvalid && !v.canHelm && !v.canSkip && !v.stuck, 'ninguém age');
+    }
+    assert.equal(full.phase, 'end', 'a visão de verdade não muda');
+    assert.ok(full.players.every((p) => !p.captain));
+    assert.deepEqual(K.unveil(full, 0).players.filter((p) => p.captain).map((p) => p.id).sort(), [caps.A, caps.B].sort());
+  }
+});
+
+test('abrindo uma por uma no meio da partida: a vez seguinte, a entrega do rival e as marcas novas esperam', () => {
+  for (const mode of ['times', 'coop']) {
+    const t = table(['Ana', 'Bia', 'Caio', 'Duda'], mode);
+    if (mode === 'coop') t.act('ana', 'mode', { mode });
+    t.act('ana', 'start');
+    const first = t.st.turn;
+    t.dig('mine', 'N');
+    assert.equal(t.st.phase, mode === 'coop' ? 'mark' : 'dig');
+    // em outro celular a abertura já acabou, e a tripulação seguinte marcou uma
+    if (mode === 'times') t.act(t.digger(), 'aim', { i: t.island('mine'), on: true });
+    for (const id of t.ids) {
+      for (const shown of [0, 1, 2]) {
+        const v = K.unveil(t.view(id), shown);
+        assert.deepEqual([v.phase, v.turn, v.mark, v.result, v.aims], ['dig', first, null, null, []]);
+        assert.deepEqual(v.islands.filter((x) => x.order).length, 2, 'só as marcas desta cavada');
+        assert.ok(!v.canDig && !v.speak && !v.canInvalid && !v.canHelm && !v.canSkip && !v.stuck && !v.nobodyDigs, 'ninguém age');
+      }
+    }
+  }
 });
 
 test('dica inválida: a vez passa e o capitão rival abre uma ilha sua (ou não)', () => {
   const t = four();
   const first = t.st.turn;
   const rival = K.other(first);
+  t.act(t.digger(), 'aim', { i: 0, on: true });
   assert.throws(() => t.act(t.cap(), 'invalid'), /outra tripulação/);
   assert.throws(() => t.act(t.digger(), 'invalid'), /outra tripulação/);
   t.act(t.cap(rival), 'invalid');
   assert.equal(t.st.phase, 'mark');
   assert.equal(t.st.turn, rival);
-  assert.equal(t.st.news.end, 'invalida');
+  assert.deepEqual(t.st.aims, [], 'as marcas daquela dica somem');
+  assert.equal(t.st.news.how, 'invalid');
   assert.throws(() => t.act(t.cap(first), 'mark', { i: t.island('mine') }), /capitão/);
   assert.throws(() => t.act(t.cap(rival), 'mark', { i: t.island('N') }), /esse tesouro/);
   t.act(t.cap(rival), 'mark', { i: t.island('mine') });
@@ -206,7 +278,6 @@ test('três pessoas: dois capitães e uma tripulação que cava pelos dois', () 
     assert.equal(t.digger(), 'caio');
     seen.push(t.view('caio').forOther);
     t.dig('mine');
-    t.act('caio', 'stop');
   }
   assert.deepEqual(seen.sort(), [false, true]);
   const two = table(['Ana', 'Bia']);
@@ -230,8 +301,7 @@ test('todo mundo junto: o capitão entrega uma ilha ao rival a cada vez', () => 
   assert.equal(t.st.turn, 'A');
   assert.deepEqual(t.st.captains, { A: 'ana', B: null });
   assert.equal(t.view('bia').left.A, 9);
-  t.dig('mine');
-  t.act('bia', 'stop');
+  t.dig('mine', 'N', 'mine');
   assert.equal(t.st.phase, 'mark');
   assert.throws(() => t.act('ana', 'mark', { i: null }), /do rival/);
   assert.throws(() => t.act('bia', 'mark', { i: t.island('B') }), /capitão/);
@@ -243,7 +313,7 @@ test('todo mundo junto: o capitão entrega uma ilha ao rival a cada vez', () => 
   t.dig('B');
   t.act('ana', 'mark', { i: t.island('B') });
   assert.equal(t.view('bia').left.B, 5);
-  while (t.st.phase === 'dig') t.dig('mine');
+  t.dig(...Array(7).fill('mine'));
   assert.deepEqual(t.st.result, { winner: 'A', why: 'tesouros', team: 'A' });
   assert.deepEqual(t.st.wins, { A: 0, B: 0 });
 });
@@ -428,6 +498,7 @@ test('sala de espera: volta depois da partida; modo e temas só ali', () => {
   t.dig('K');
   t.act('ana', 'lobby');
   assert.equal(t.st.phase, 'lobby');
+  assert.equal(t.st.news, null);
   assert.deepEqual(t.st.next, { A: 'caio', B: 'duda' });
   t.act('ana', 'mode', { mode: 'coop' });
   t.act('ana', 'mode', { mode: 'times' });
@@ -456,11 +527,21 @@ test('partidas ao acaso: sempre terminam, com contas certas e sem vazar o mapa',
         assert.equal(sees, v.captain ? 25 : st.open.filter(Boolean).length);
       }
       if (st.phase === 'mark') t.act(t.cap(), 'mark', { i: st.mark.skip && rnd(2) ? null : t.island(st.mark.side) });
-      else if (st.digs && rnd(3) === 0) t.act(t.digger(), 'stop');
       else if (!coop && rnd(15) === 0) t.act(t.cap(K.other(st.turn)), 'invalid');
       else {
         const shut = st.open.map((o, i) => (o ? -1 : i)).filter((i) => i >= 0);
-        t.act(t.digger(), 'dig', { i: shut[rnd(shut.length)] });
+        for (let k = 1 + rnd(4); k > 0; k--) {
+          const i = shut[rnd(shut.length)];
+          t.act(t.digger(), 'aim', { i, on: !t.st.aims.includes(i) || rnd(2) > 0 });
+        }
+        const { aims } = t.st;
+        if (!aims.length) continue;
+        const left = { ...t.view('ana').left };
+        t.act(t.digger(), 'dig', { list: aims });
+        // na tela, o placar desce uma ilha por vez, do que era até o que ficou
+        const full = t.view('ana');
+        assert.deepEqual(K.unveil(full, 0).left, left);
+        assert.deepEqual(K.unveil(full, t.st.news.opened).left, full.left);
       }
     }
     const { why, winner } = t.st.result;

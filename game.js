@@ -2,15 +2,16 @@
 //
 // 25 ilhas na mesa, cada uma com uma palavra. Só os capitães veem o mapa: quais ilhas guardam
 // tesouro do Barba Ruiva, quais do Barba Azul, quais são desertas e onde dorme o Kraken. Na sua
-// vez, o capitão fala uma palavra e um número, e a tripulação cava até aquele número mais uma.
-// Quem achar todos os seus tesouros primeiro vence; quem cavar na ilha do Kraken perde na hora.
+// vez, o capitão fala uma palavra e um número, e a tripulação marca todas as ilhas que acha que são.
+// Elas abrem uma por uma, na ordem em que foram marcadas; errar uma não fecha as outras. Quem achar
+// todos os seus tesouros primeiro vence; quem cavar na ilha do Kraken perde na hora.
 //
 // O jogo é para gente sentada na mesma mesa: a dica é falada, e o app não pede a palavra nem o
 // número. Contar até o número da dica é com a mesa; o app só sabe o que cada ilha guarda.
 //
 // A partida é um log de eventos que todo celular aplica igual. O mapa fica no estado de todos, mas
 // cada tela só mostra o que a pessoa pode ver (viewFor). Toda ação leva `step`: toque de uma fase
-// que já passou é recusado, então duas pessoas confirmando juntas não cavam duas ilhas.
+// que já passou é recusado, então duas pessoas confirmando juntas não cavam duas vezes.
 (function (root) {
   'use strict';
 
@@ -26,7 +27,7 @@
   const SAND_MS = 60000;
   /** Fases de partida em andamento: a vez de uma tripulação e o capitão abrindo uma ilha. */
   const LIVE = ['dig', 'mark'];
-  const RULES = 1; // suba quando os mesmos eventos passarem a dar outro resultado
+  const RULES = 2; // suba quando os mesmos eventos passarem a dar outro resultado
 
   class GameError extends Error {}
   const fail = (msg) => {
@@ -91,7 +92,7 @@
     function next(st, phase) {
       st.phase = phase;
       st.step += 1;
-      st.aims = {};
+      st.aims = [];
       st.sand = null;
     }
 
@@ -154,7 +155,7 @@
       st.captains = { A: st.next.A, B: st.mode === 'coop' ? null : st.next.B };
       st.saw = TEAMS.map((t) => st.captains[t]).filter(Boolean);
       for (const id of st.saw) st.turns[id] = (st.turns[id] || 0) + 1;
-      Object.assign(st, { turn: st.starts, digs: 0, mark: null, news: null, result: null });
+      Object.assign(st, { turn: st.starts, mark: null, news: null, result: null });
       st.games += 1;
       next(st, 'dig');
     }
@@ -167,9 +168,7 @@
       next(st, 'end');
     }
 
-    function endTurn(st, why) {
-      st.news.end = why;
-      st.digs = 0;
+    function endTurn(st) {
       if (st.mode === 'coop') {
         // o rival não está na mesa: a cada vez, o capitão entrega uma ilha para ele
         st.mark = { side: 'B', skip: false };
@@ -210,8 +209,7 @@
           open: [],
           saw: [], // quem viu o mapa nesta partida
           turn: null,
-          digs: 0, // ilhas cavadas nesta vez
-          aims: {}, // quem aponta para qual ilha
+          aims: [], // ilhas que a tripulação da vez marcou, na ordem
           mark: null, // { side, skip }: o capitão da vez abre uma ilha de `side`
           sand: null, // ampulheta virada nesta fase
           news: null, // a última coisa que aconteceu, para contar a todo mundo
@@ -236,7 +234,6 @@
           case '$away':
             return;
           case '$leave':
-            delete st.aims[d.player];
             if (idle) {
               delete st.teams[d.player];
               pickNext(st, roster.active());
@@ -313,37 +310,38 @@
             return deal(st, ctx);
           }
           case 'aim': {
+            // a marca é da tripulação: vale para todos, e qualquer um que cava põe ou tira
             digger();
-            if (d.i === null) delete st.aims[pid];
-            else st.aims[pid] = closed(st, d.i);
+            const i = closed(st, d.i);
+            const at = st.aims.indexOf(i);
+            if (d.on && at < 0) st.aims.push(i);
+            if (!d.on && at >= 0) st.aims.splice(at, 1);
             return;
           }
           case 'dig': {
+            // vale a lista que estava na tela de quem confirmou
             digger();
-            const i = closed(st, d.i);
-            const kind = st.key[i];
-            st.open[i] = true;
-            st.digs += 1;
-            st.news = { how: 'dig', i, by: pid, team: st.turn, end: null };
-            if (kind === KRAKEN) return finish(st, ctx, other(st.turn), 'kraken');
-            const winner = TEAMS.find((t) => !leftOf(st, t));
-            if (winner) return finish(st, ctx, winner, winner === st.turn ? 'tesouros' : st.mode === 'coop' ? 'rival' : 'presente');
-            if (kind === DESERT) return endTurn(st, 'deserta');
-            if (kind !== st.turn) return endTurn(st, 'rival');
-            return next(st, 'dig');
-          }
-          case 'stop': {
-            digger();
-            if (!st.digs) fail('Cavem pelo menos uma ilha.');
-            st.news = { how: 'stop', i: null, by: pid, team: st.turn, end: null };
-            return endTurn(st, 'parou');
+            if (!Array.isArray(d.list) || !d.list.length) fail('Marquem pelo menos uma ilha.');
+            if (new Set(d.list).size !== d.list.length) fail('Ilha repetida.');
+            d.list.forEach((i) => closed(st, i));
+            const { turn } = st;
+            // `opened` fica menor que a lista quando a partida acaba no meio dela
+            st.news = { how: 'dig', id: ev.id, by: pid, team: turn, list: [...d.list], opened: 0 };
+            for (const i of d.list) {
+              st.open[i] = true;
+              st.news.opened += 1;
+              if (st.key[i] === KRAKEN) return finish(st, ctx, other(turn), 'kraken');
+              const winner = TEAMS.find((t) => !leftOf(st, t));
+              if (winner) return finish(st, ctx, winner, winner === turn ? 'tesouros' : st.mode === 'coop' ? 'rival' : 'presente');
+            }
+            return endTurn(st);
           }
           case 'invalid': {
             // quem julga a dica é o capitão rival; a vez passa e ele pode abrir uma ilha sua
             if (st.phase !== 'dig' || st.mode !== 'times') fail('Agora não.');
             if (captainOf(st, pid) !== other(st.turn)) fail('Quem julga a dica é o capitão da outra tripulação.');
-            st.news = { how: 'invalid', i: null, by: pid, team: st.turn, end: null };
-            endTurn(st, 'invalida');
+            st.news = { how: 'invalid', by: pid, team: st.turn };
+            endTurn(st);
             st.mark = { side: st.turn, skip: true };
             st.phase = 'mark';
             return;
@@ -354,12 +352,12 @@
             const { side, skip } = st.mark;
             if (d.i === null) {
               if (!skip) fail('Escolha uma ilha do rival.');
-              st.news = { how: 'skip', i: null, by: pid, team: side, end: null };
+              st.news = { how: 'skip', by: pid, team: side };
             } else {
               const i = closed(st, d.i);
               if (st.key[i] !== side) fail('Escolha uma ilha com esse tesouro.');
               st.open[i] = true;
-              st.news = { how: 'mark', i, by: pid, team: side, end: null };
+              st.news = { how: 'mark', i, by: pid, team: side };
               if (!leftOf(st, side)) return finish(st, ctx, side, st.mode === 'coop' ? 'rival' : 'multa');
             }
             st.mark = null;
@@ -387,6 +385,7 @@
             onlyHost();
             if (st.phase !== 'end') fail('Agora não.');
             for (const p of roster.active()) seat(st, ctx, p.id);
+            st.news = null;
             return next(st, 'lobby');
           }
           default:
@@ -434,16 +433,14 @@
         word,
         open: st.open[i],
         kind: showMap || st.open[i] ? st.key[i] : null,
-        aims: digging.filter((id) => st.aims[id] === i),
+        order: st.aims.indexOf(i) + 1, // 1, 2, 3… na ordem em que vão abrir; 0 = sem marca
       })),
       left: { A: leftOf(st, 'A'), B: leftOf(st, 'B') },
-      digs: st.digs,
+      aims: [...st.aims],
       canDig,
       forOther: canDig && st.teams[me] !== st.turn,
-      canStop: canDig && st.digs > 0,
       nobodyDigs: st.phase === 'dig' && !digging.length,
-      myAim: canDig && Number.isInteger(st.aims[me]) ? st.aims[me] : null,
-      speak: st.phase === 'dig' && captain === st.turn && !st.digs, // é a minha vez de falar a dica
+      speak: st.phase === 'dig' && captain === st.turn && !st.aims.length, // é a minha vez de falar a dica
       canInvalid: st.phase === 'dig' && st.mode === 'times' && captain === other(st.turn),
       mark: st.phase === 'mark' ? { ...st.mark, mine: captain === st.turn } : null,
       captains: { ...st.captains },
@@ -458,8 +455,38 @@
     };
   }
 
+  /**
+   * A tela enquanto as ilhas da última cavada abrem uma por uma: `v` é a visão de agora, já com o
+   * resultado, e `shown` diz quantas já apareceram. As outras, o placar delas, de quem é a vez e
+   * quem venceu ficam escondidos, e ninguém pode agir.
+   */
+  function unveil(v, shown) {
+    const { team, list, opened } = v.news;
+    const captain = TEAMS.find((t) => v.captains[t] === v.me) || null;
+    const covered = list.slice(shown, opened);
+    const left = { ...v.left };
+    for (const i of covered) if (v.islands[i].kind in left) left[v.islands[i].kind] += 1;
+    return {
+      ...v,
+      phase: 'dig',
+      turn: team,
+      opening: shown,
+      captain,
+      players: v.players.map((p) => ({ ...p, captain: TEAMS.some((t) => v.captains[t] === p.id) })),
+      left,
+      islands: v.islands.map((x) => {
+        const open = x.open && !covered.includes(x.i);
+        return { ...x, open, kind: open || captain ? x.kind : null, order: list.indexOf(x.i) + 1 };
+      }),
+      aims: [],
+      mark: null,
+      result: null,
+      canDig: false, speak: false, canInvalid: false, canHelm: false, canSkip: false, nobodyDigs: false, stuck: false,
+    };
+  }
+
   const api = {
-    definition, viewFor, GameError, other, norm,
+    definition, viewFor, unveil, GameError, other, norm,
     TEAMS, DESERT, KRAKEN, SIZE, FIRST, SECOND, MIN_TIMES, MIN_COOP, MAX_PLAYERS, SAND_MS, LIVE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
