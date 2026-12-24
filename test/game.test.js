@@ -479,12 +479,14 @@ test('lista de palavras diferente muda a versão, e a sala avisa o celular desat
   assert.notEqual(K.definition(edited).version, GAME.version);
 });
 
-test('ampulheta: qualquer um vira, e some quando a fase anda', () => {
+test('ampulheta: qualquer um vira, virar de novo recomeça, e some quando a fase anda', () => {
   const t = four();
   t.act('duda', 'sand');
   assert.equal(t.st.sand.by, 'duda');
-  const { step } = t.st;
+  const { step, sand } = t.st;
   t.act('caio', 'sand');
+  assert.notEqual(t.st.sand.id, sand.id, 'virada nova: cada celular recomeça a contar');
+  assert.equal(t.st.sand.by, 'caio');
   assert.equal(t.st.step, step, 'virar a ampulheta não atrapalha quem ia agir');
   t.dig('mine');
   assert.equal(t.st.sand, null);

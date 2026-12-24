@@ -366,7 +366,7 @@
     const news = newsText(st) || (st.mode === 'times' && st.phase === 'dig' ? `O ${TEAM[st.starts].name} começa e tem 1 a mais.` : '');
     const left = sandLeft(st);
     const sand = left > 0
-      ? `<span class="areia on">${icone('areia')}<span data-sand>${clock(left)}</span></span>`
+      ? `<button class="areia on" data-action="sand" aria-label="Voltar a ampulheta para 1 minuto">${icone('areia')}<span data-sand>${clock(left)}</span></button>`
       : `<button class="areia${left === 0 ? ' fim' : ''}" data-action="sand" aria-label="Virar a ampulheta de 1 minuto">${icone('areia')}${left === 0 ? '<span>Tempo!</span>' : ''}</button>`;
     return `
       <section class="tabua ${TEAM[st.turn].cls}">
@@ -452,7 +452,7 @@
         </ul>
         <p><b>Sobre as dicas.</b> Vale o sentido, não a letra nem a rima. Não pode ser uma palavra que ainda está na mesa, nem parte dela. Na dúvida, quem decide é o capitão da outra tripulação: se ele tocar em “Essa dica não vale”, a vez passa e ele pode abrir uma ilha sua.</p>
         <p><b>0 e ∞.</b> Zero quer dizer “nenhuma das nossas tem a ver com isso”; ∞, “marquem à vontade”. Nos dois, não há limite de ilhas.</p>
-        <p><b>Demorou?</b> Qualquer pessoa pode virar a ampulheta de 1 minuto. Ela só avisa que o tempo acabou, não tira a vez de ninguém.</p>
+        <p><b>Demorou?</b> Qualquer pessoa pode virar a ampulheta de 1 minuto, e tocar nela de novo recomeça a contagem. Ela só avisa que o tempo acabou, não tira a vez de ninguém.</p>
         <p><b>Pouca gente?</b> Com 3, são dois capitães e uma pessoa que cava pelos dois. De 2 em diante, dá para jogar todo mundo junto contra um rival de mentira.</p>
       </details>`;
   }
