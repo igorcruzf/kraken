@@ -27,7 +27,7 @@
   const SAND_MS = 60000;
   /** Fases de partida em andamento: a vez de uma tripulação e o capitão abrindo uma ilha. */
   const LIVE = ['dig', 'mark'];
-  const RULES = 2; // suba quando os mesmos eventos passarem a dar outro resultado
+  const RULES = 3; // suba quando os mesmos eventos passarem a dar outro resultado
 
   class GameError extends Error {}
   const fail = (msg) => {
@@ -102,6 +102,19 @@
       if (st.teams[id]) return;
       const size = (t) => ctx.roster.active().filter((p) => p.id !== id && st.teams[p.id] === t).length;
       st.teams[id] = size('A') <= size('B') ? 'A' : 'B';
+    }
+
+    /**
+     * Quem chega empata com quem foi capitão menos vezes na tripulação, e quem volta fica no máximo uma vez atrás: com
+     * zero, ficaria com o mapa partida sim, partida não. Quem está ausente parou de contar, e só serve de medida se não
+     * tem mais ninguém.
+     */
+    function catchUp(st, ctx, id, isNew) {
+      const crew = ctx.roster.active().filter((p) => p.id !== id && st.teams[p.id] === st.teams[id]);
+      if (!crew.length) return;
+      const here = crew.filter((p) => !p.away);
+      const least = Math.min(...(here.length ? here : crew).map((p) => st.turns[p.id] || 0));
+      st.turns[id] = Math.max(st.turns[id] || 0, isNew ? least : least - 1);
     }
 
     /** Capitães da próxima partida: quem se ofereceu fica; senão, quem foi menos vezes. */
@@ -228,6 +241,7 @@
           case '$join':
           case '$back':
             seat(st, ctx, pid);
+            catchUp(st, ctx, pid, ev.type === '$join');
             if (idle) pickNext(st, roster.active());
             return;
           case '$rename':

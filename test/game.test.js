@@ -344,6 +344,35 @@ test('capitães se revezam, e quem começa também', () => {
   assert.equal(starts[0], starts[2]);
 });
 
+test('capitães em rodízio: quem chega empata com quem foi menos vezes, e quem some e volta não perde a vez', () => {
+  const captains = (t, n) => Array.from({ length: n }, () => {
+    t.act('ana', 'start');
+    const cap = t.st.captains.A;
+    t.act('ana', 'finish');
+    return cap;
+  });
+  const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
+  assert.deepEqual(captains(t, 4), ['ana', 'caio', 'ana', 'caio']);
+  t.act('edu', '$join', { name: 'Edu' });
+  assert.equal(t.st.teams.edu, 'A');
+  assert.deepEqual(captains(t, 6), ['ana', 'caio', 'edu', 'ana', 'caio', 'edu']);
+
+  const five = table(['Ana', 'Bia', 'Caio', 'Duda', 'Edu']);
+  assert.deepEqual(captains(five, 2), ['ana', 'caio']);
+  five.act('ana', '$away', { player: 'edu' }); // o celular dormiu
+  five.act('edu', '$back');
+  assert.deepEqual(captains(five, 1), ['edu']);
+
+  const away = table(['Ana', 'Bia', 'Caio', 'Duda', 'Gil', 'Edu']);
+  away.act('ana', '$away', { player: 'gil' }); // sumiu, e ficou com zero
+  captains(away, 4);
+  away.act('hugo', '$join', { name: 'Hugo' });
+  assert.equal(away.st.teams.hugo, 'A');
+  const seq = captains(away, 6);
+  assert.ok(seq.includes('hugo'));
+  assert.ok(seq.filter((id) => id === 'hugo').length <= 2, seq.join());
+});
+
 test('na espera: quem quiser se oferece para capitão; trocar de lado arruma os capitães', () => {
   const t = table(['Ana', 'Bia', 'Caio', 'Duda']);
   t.act('caio', 'captain');

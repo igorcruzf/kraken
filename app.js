@@ -1,228 +1,56 @@
-// Kraken — cada um no seu celular. A sala é compartilhada (vendor/salas.js); cada tela mostra as
-// mesmas 25 ilhas, mas o mapa do tesouro só aparece para os dois capitães.
+// Kraken — cada um no seu celular. A sala e o que é igual em todos os jogos vêm do /base.js da Igoteca; aqui ficam as
+// telas. Todas mostram as mesmas 25 ilhas, mas o mapa do tesouro só aparece para os dois capitães.
 (() => {
   'use strict';
 
   const K = Kraken;
   const TEMAS = KRAKEN_TEMAS;
   const { bicho, retrato, icone, costas, terra } = Desenho;
-  const $app = document.getElementById('app');
-  const $toast = document.getElementById('toast');
-  const params = new URLSearchParams(location.search);
   const TEAM = { A: { name: 'Barba Ruiva', cls: 'ta' }, B: { name: 'Barba Azul', cls: 'tb' } };
   const KIND = { A: 'tesouro do Barba Ruiva', B: 'tesouro do Barba Azul', N: 'ilha deserta', K: 'o Kraken' };
+  const OPENING = 'open'; // fase que só existe na tela: as ilhas abrindo uma por uma
   const OPEN_FIRST = 900; // de confirmar até a primeira ilha abrir
   const OPEN_EACH = 1400; // entre uma ilha e a outra
-  const SETTLE_MS = 700; // depois de mudar de fase, os botões da partida esperam este tempo
+  const CHECK_MS = 700; // outra pessoa mexeu nas marcas: a ilha mexida e o "Cavar" esperam este tempo
   const TWICE_MS = 450; // até aqui, outro toque na mesma ilha é o resto de um toque duplo (o mesmo tempo da "Mesa")
-  // Estes não esperam: não mexem na partida, ou são sempre seguros.
-  const ANYTIME = ['mode', 'share', 'leave', 'cancelSearch', 'reload', 'resume', 'claim', 'claimCancel', 'mapHide', 'isle'];
 
-  const S = {
-    room: null, // sala aberta (salas.js)
-    state: null, // visão deste jogador
-    joining: null, // { name } enquanto procura a sala para entrar
-    claim: null, // jogador com o mesmo nome: "é você?"
-    drafts: { name: localStorage.getItem('kraken:nome') || '', code: (params.get('sala') || '').toUpperCase().slice(0, 4) },
-    homeMode: params.get('sala') ? 'join' : 'create',
-    homeError: '',
-    screenKey: '',
-    map: { game: 0, on: false }, // o capitão abriu o mapa nesta partida?
-    pick: { step: -1, i: null }, // ilha que o capitão escolheu para abrir, neste celular
-    dig: { id: null, key: '', at: 0 }, // a última cavada, e quando este celular começou a abrir as ilhas dela
-    busyUntil: 0, // a tela acabou de mudar: o botão embaixo do dedo já é outro
-    tapping: false, // a mudança de marca que está chegando é deste celular
-    aims: [], // marcas que estavam na tela, para saber quando alguém mexe nelas
-    aimsUntil: 0, // outra pessoa acabou de mexer: "Cavar" espera a gente conferir
-    fresh: {}, // ilha → até quando um toque nela não desfaz a marca que acabou de mudar
-    sand: null, // { id, at }: quando este celular viu a ampulheta virar
-    seen: null, // última ilha aberta que já apareceu com animação
-    onScreen: null, // a visão desenhada: enquanto as ilhas abrem, não diz o que ainda vem
-  };
-
-  // ---------- util ----------
-
-  const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`);
-
-  let toastTimer;
-  const phaseKey = () => (S.state ? S.state.step : null);
-  // Confirmação dentro da página: o confirm() nativo é bloqueado em alguns navegadores embutidos
-  // (link aberto dentro de outro app) e a pergunta some sem a pessoa conseguir responder.
-  // A resposta só vale para o momento da pergunta: se a partida andou com a caixa aberta, ela fecha.
-  // anyPhase: perguntas que não dependem da fase (sair, encerrar).
-  function ask(message, okLabel = 'Sim', { anyPhase = false } = {}) {
-    const at = phaseKey();
-    return new Promise((resolve) => {
-      const d = document.createElement('dialog');
-      if (typeof d.showModal !== 'function') return resolve(confirm(message)); // navegador sem <dialog>
-      d.className = 'ask-dialog';
-      if (!anyPhase) d.dataset.at = String(at);
-      d.innerHTML = '<p class="ask-msg"></p><div class="ask-actions"><button class="btn btn-line" type="button" value="no">Voltar</button><button class="btn btn-go" type="button" value="yes"></button></div>';
-      d.querySelector('.ask-msg').textContent = message;
-      d.querySelector('[value=yes]').textContent = okLabel;
-      d.addEventListener('click', (e) => {
-        const b = e.target.closest('button');
-        if (b) return d.close(b.value);
-        const r = d.getBoundingClientRect();
-        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-        if (!inside) d.close('no'); // tocou fora da caixa
-      });
-      d.addEventListener('close', () => {
-        d.remove();
-        const yes = d.returnValue === 'yes';
-        const moved = !anyPhase && phaseKey() !== at;
-        if (yes && moved) toast('A partida andou enquanto você decidia. Confira e tente de novo.');
-        resolve(yes && !moved);
-      });
-      document.body.append(d);
-      d.showModal();
-      d.querySelector('[value=no]').focus(); // Enter sem querer não confirma nada
-    });
-  }
-
-  function toast(msg) {
-    $toast.textContent = msg;
-    $toast.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => $toast.classList.remove('show'), 2800);
-  }
-
-  const buzz = (pattern) => navigator.vibrate && navigator.vibrate(pattern);
-  const basePath = location.pathname.replace(/index\.html$/, '');
-  const trocaBtn = (cls) => (window.Mesa ? Mesa.botao(cls) : ''); // "Trocar de jogo"
-  const inviteUrl = (code) => `${location.origin}${basePath}?sala=${code}`;
-
-  /** Toda ação diz de qual passo ela é: as regras recusam toque de uma fase que já passou. */
-  function act(type, data, { quiet = false } = {}) {
-    if (!S.room) return false;
-    try {
-      S.room.act(type, { step: S.state ? S.state.step : 0, ...data });
-      return true;
-    } catch (e) {
-      if (!quiet) toast(e.message);
-      return false;
-    }
-  }
-
-  // ---------- sala ----------
-  // A partida vive em todos os celulares (biblioteca salas.js, em vendor/): ninguém precisa ficar
-  // com a página aberta, quem fecha a aba volta como o mesmo jogador, e quem some vira ausente
-  // para o jogo não ficar esperando.
-
-  const GAME = K.definition(TEMAS);
-  const RESUME_MS = 12 * 60 * 60 * 1000;
-
-  function roomOptions() {
-    // Para testar com um retransmissor local: ?brokers=ws://localhost:3901/mqtt (só em localhost).
-    // ?away=5 encurta o tempo até alguém virar ausente (segundos), também só para testes locais.
-    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return {};
-    const opts = {};
-    if (params.get('brokers')) opts.brokers = params.get('brokers').split(',');
-    if (params.get('away')) opts.awayAfterMs = Number(params.get('away')) * 1000;
-    return opts;
-  }
-
-  /** Na aba "Mesa": a tripulação de cada um e, para quem organiza, encerrar a partida. */
-  function crewNote(id) {
-    const st = S.onScreen;
-    const p = st && st.players.find((x) => x.id === id);
-    return p ? [st.mode === 'times' && p.team ? TEAM[p.team].name : '', p.captain ? 'capitão' : ''].filter(Boolean).join(', ') : '';
-  }
-  function tableOptions() {
-    const st = S.onScreen;
-    return st && isHost(st) && live(st) ? [{ texto: 'Encerrar a partida', faz: endMatch }] : [];
-  }
-
-  async function endMatch() {
-    if (await ask('Encerrar a partida agora? O mapa aparece para todo mundo.', 'Encerrar', { anyPhase: true })) act('finish');
-  }
-
-  function openRoom(code, joining) {
-    closeRoom();
-    const room = new Salas.Room(GAME, code, roomOptions());
-    S.room = room;
-    S.joining = joining || null;
-    room.subscribe(onRoomChange);
-    if (window.Mesa) Mesa.conecta(GAME.id, room, { convite: inviteUrl(room.code), nota: crewNote, opcoes: tableOptions });
-    room.start().catch((e) => {
-      if (S.room === room) goHome('', e.message);
-    });
-    const keep = ['brokers', 'away'].filter((k) => params.get(k)).map((k) => `&${k}=${encodeURIComponent(params.get(k))}`).join('');
-    history.replaceState(null, '', `${basePath}?sala=${room.code}${keep}`);
-    onRoomChange();
-    return room;
-  }
-
-  function closeRoom() {
-    if (window.Mesa) Mesa.desconecta();
-    if (S.room) S.room.close();
-    clearTimeout(openTimer);
-    Object.assign(S, { room: null, state: null, joining: null, claim: null, map: { game: 0, on: false }, pick: { step: -1, i: null }, dig: { id: null, key: '', at: 0 }, sand: null, seen: null });
-  }
-
-  function goHome(code, error) {
-    closeRoom();
-    S.homeMode = code ? 'join' : 'create';
-    S.drafts.code = code || '';
-    S.homeError = error || '';
-    history.replaceState(null, '', basePath);
-    render();
-  }
-
-  function onRoomChange() {
-    const room = S.room;
-    if (!room || S.creating) return;
-    const cur = room.current;
-    if (!cur.player && S.joining) {
-      // Entrando pelo código: espera achar a sala.
-      if (cur.found === 'found') {
-        const { name } = S.joining;
-        S.joining = null;
-        try {
-          room.join(name);
-          return;
-        } catch (e) {
-          if (e.code === 'name_taken' && e.player) S.claim = e.player;
-          else return goHome(room.code, e.message);
-        }
-      } else if (cur.found === 'missing') {
-        return goHome(room.code, 'Sala não encontrada. Confira o código.');
-      }
-    } else if (!cur.player && cur.removed) {
-      return goHome('', cur.removed === 'kicked' ? 'A mesa votou para tirar você desta sala.' : 'Você saiu desta sala em outro aparelho.');
-    } else if (!cur.player && !S.claim && cur.found === 'found') {
-      // Voltei para uma sala da qual saí (ou me tiraram): entra de novo pelo início.
-      return goHome(room.code, room.playerId ? 'Você não está mais nessa sala. Entre de novo.' : '');
-    } else if (!cur.player && !S.claim && cur.found === 'missing') {
-      return goHome('', 'Essa sala não existe mais. Crie uma nova.');
-    }
-    S.state = cur.player && cur.state ? { ...K.viewFor(cur.state, cur.me, cur.roster, (id) => room.isOnline(id)), code: room.code } : null;
-    render();
-  }
-
-  function createRoom(name, code = Salas.newCode()) {
-    const room = openRoom(code);
-    S.creating = true; // criar = dois eventos (sala + entrar); não reage ao primeiro sozinho
-    try {
-      room.create(name, {});
-    } finally {
-      S.creating = false;
-    }
-    onRoomChange();
-  }
-
-  /** Sala em que este celular jogou por último (para o botão "Voltar para a sala"). */
-  function lastRoom() {
-    const r = Salas.recentRooms(GAME.id)[0];
-    return r && r.playerId && Date.now() - r.at < RESUME_MS ? r : null;
-  }
+  const { S, $app, h, plural, list, ask, toast, buzz, act, render, isHost, isLive, trocaBtn, resumeBox, homeForm, endMatch, start } = Base.game({
+    game: K.definition(TEMAS),
+    title: 'Kraken',
+    live: [...K.LIVE, OPENING],
+    view: (cur, online) => K.viewFor(cur.state, cur.me, cur.roster, online),
+    onScreen,
+    own: () => ({
+      map: { game: 0, on: false }, // o capitão abriu o mapa nesta partida?
+      pick: { step: -1, i: null }, // ilha que o capitão escolheu para abrir, neste celular
+      dig: { id: null, key: '', at: 0 }, // a última cavada, e quando este celular começou a abrir as ilhas dela
+      seen: null, // última ilha aberta que já apareceu com animação
+      shown: undefined, // quantas ilhas da fila já apareceram
+      awake: false, // o Kraken já acordou nesta tela
+      sand: null, // { id, at }: quando este celular viu a ampulheta virar
+      tapping: false, // a mudança de marca que está chegando é deste celular
+      aims: [], // marcas que estavam na tela, para saber quando alguém mexe nelas
+      aimsUntil: 0, // outra pessoa acabou de mexer: "Cavar" espera a gente conferir
+      fresh: {}, // ilha → até quando um toque nela não desfaz a marca que acabou de mudar
+    }),
+    end: { ask: 'Encerrar a partida agora? O mapa aparece para todo mundo.' },
+    note: crewNote,
+    home: homeView,
+    screen: (st) => (isLive(st) ? playView(st) : st.phase === 'end' ? endView(st) : lobbyView(st)),
+    needsMe: (st) => st.speak || st.canDig || !!(st.mark && st.mark.mine),
+    need: { buzz: 40 },
+    before,
+    after,
+    closed: () => {
+      clearTimeout(openTimer);
+      Object.assign(document.documentElement.dataset, { turn: '', awake: '' });
+    },
+    action: (a, el, st) => (actions[a] ? actions[a](el, st) : act(a)), // start, lobby, captain, shuffleTeams, sand
+    anytime: ['mapHide', 'isle'],
+  });
 
   // ---------- helpers de jogo ----------
 
-  const isHost = (st) => st.me === st.hostId;
-  const live = (st) => K.LIVE.includes(st.phase);
   const nameOf = (st, id) => h(st.people[id] || 'Alguém');
   const wordOf = (st, i) => `<b>${h(st.islands[i].word)}</b>`;
   const crewName = (t) => `<span class="nome ${TEAM[t].cls}">${TEAM[t].name}</span>`;
@@ -234,6 +62,13 @@
   function picked(st) {
     const i = S.pick.step === st.step ? S.pick.i : null;
     return i !== null && !st.islands[i].open ? i : null;
+  }
+
+  /** Na aba "Mesa": a tripulação de cada um. Vale o que está na tela, para não contar o fim com as ilhas ainda abrindo. */
+  function crewNote(id) {
+    const st = S.onScreen;
+    const p = st.players.find((x) => x.id === id);
+    return p ? [st.mode === 'times' && p.team ? TEAM[p.team].name : '', p.captain ? 'capitão' : ''].filter(Boolean).join(', ') : '';
   }
 
   /** Marcar uma ilha: quem cava marca para a tripulação inteira; o capitão escolhe só na tela dele. */
@@ -261,7 +96,7 @@
   /** Quantas ilhas da última cavada já apareceram nesta tela, ou null se não há nada abrindo. */
   function opening(st) {
     const n = st.news;
-    if (!n || n.how !== 'dig') return null;
+    if (!n || n.how !== 'dig' || (st.result && st.result.why === 'encerrada')) return null; // encerraram: não espera a fila
     if (S.dig.id !== n.id) {
       // Dois cavaram juntos nas mesmas ilhas, e vale a cavada do outro: a abertura não recomeça.
       // Abriu a página com a cavada já feita: vai direto ao resultado.
@@ -271,6 +106,19 @@
     const shown = Math.floor((performance.now() - openingAt(0)) / OPEN_EACH) + 1;
     return shown > n.opened ? null : Math.max(0, shown);
   }
+
+  /** O que desenhar agora: enquanto as ilhas abrem, só o que já apareceu. */
+  function onScreen(st) {
+    const shown = opening(st);
+    clearTimeout(openTimer);
+    if (shown === null) return st;
+    openTimer = setTimeout(render, Math.max(20, openingAt(shown) - performance.now()));
+    return { ...K.unveil(st, shown), phase: OPENING };
+  }
+
+  /** O que saiu na ilha que acabou de aparecer, enquanto elas abrem. */
+  const lastKind = (st) => (st.opening ? st.islands[st.news.list[st.opening - 1]].kind : null);
+  const isAwake = (st) => lastKind(st) === K.KRAKEN || (st.phase === 'end' && st.result.why === 'kraken');
 
   /** Quanto falta de areia (ms), ou null. Conta de quando este celular viu a ampulheta virar. */
   function sandLeft(st) {
@@ -282,10 +130,6 @@
     return Math.max(0, K.SAND_MS - (Date.now() - S.sand.at));
   }
   const clock = (ms) => `${Math.floor(Math.ceil(ms / 1000) / 60)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`;
-
-  function needsMe(st) {
-    return st.speak || st.canDig || !!(st.mark && st.mark.mine);
-  }
 
   // Largura das letras maiúsculas na fonte das ilhas (em "em"): a letra encolhe só o necessário
   // para a palavra mais comprida caber na ilha.
@@ -322,7 +166,7 @@
   /** Placar: quantos tesouros faltam para cada tripulação, e de quem é a vez. */
   function scoreView(st) {
     const side = (t) => `
-      <div class="lado ${TEAM[t].cls}${st.turn === t && live(st) ? ' vez' : ''}">
+      <div class="lado ${TEAM[t].cls}${st.turn === t && isLive(st) ? ' vez' : ''}">
         ${retrato(t)}
         <span class="lado-nome">${TEAM[t].name}<small>${st.team === t ? 'vocês: ' : ''}${st.left[t] === 1 ? 'falta' : 'faltam'}</small></span>
         <b>${st.left[t]}</b>
@@ -422,16 +266,6 @@
 
   // ---------- telas fora da partida ----------
 
-  function resumeView() {
-    const r = lastRoom();
-    if (!r) return '';
-    return `
-      <div class="painel resume">
-        <p>Você estava na sala <b>${h(r.code)}</b>${r.name ? ` como <b>${h(r.name)}</b>` : ''}.</p>
-        <button class="btn btn-go" type="button" data-action="resume" data-code="${h(r.code)}">Voltar para a sala</button>
-      </div>`;
-  }
-
   function howto() {
     return `
       <details class="howto">
@@ -458,40 +292,16 @@
   }
 
   function homeView() {
-    const d = S.drafts;
-    const join = S.homeMode === 'join';
     return `
       <header class="hero">
         ${bicho({ sombra: true, olhos: true })}
         <h1 class="logo">Kraken</h1>
         <p class="tagline">São 25 ilhas, e só os capitães veem o mapa do tesouro. Uma palavra, um número, e a tripulação cava. Só não acordem o bicho.</p>
       </header>
-      ${resumeView()}
-      <form class="painel home-form" data-form="home" novalidate>
-        <label class="field"><span>Seu nome</span>
-          <input class="input" data-draft="name" maxlength="18" autocomplete="nickname" placeholder="Como te chamam?" enterkeyhint="go" value="${h(d.name)}">
-        </label>
-        ${join ? `
-          <label class="field"><span>Código da sala</span>
-            <input class="input input-code" data-draft="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" enterkeyhint="go" value="${h(d.code)}">
-          </label>` : ''}
-        ${S.homeError ? `<p class="err" role="alert">${h(S.homeError)}</p>` : ''}
-        <button class="btn btn-go" type="submit">${join ? 'Entrar na sala' : 'Criar sala'}</button>
-        <button class="btn btn-line" type="button" data-action="mode" data-mode="${join ? 'create' : 'join'}">${join ? 'Criar uma sala nova' : 'Entrar com código'}</button>
-      </form>
+      ${resumeBox()}
+      ${homeForm()}
       ${howto()}
       <a class="igoteca-link" href="https://igorcruzf.github.io/">Mais jogos na <b>Igoteca</b></a>`;
-  }
-
-  function claimView() {
-    const p = S.claim;
-    return `
-      <section class="painel claim">
-        <h2>Já tem ${h(p.name)} nessa sala</h2>
-        <p>É você em outro celular, ou abriu o site de novo? Dá para continuar de onde parou.</p>
-        <button class="btn btn-go" data-action="claim">Sou eu, continuar como ${h(p.name)}</button>
-        <button class="btn btn-line" data-action="claimCancel">Não sou eu, usar outro nome</button>
-      </section>`;
   }
 
   /** Uma tripulação na sala de espera, com quem vai segurar o mapa. */
@@ -549,7 +359,7 @@
         <p class="lead">Quem for jogar entra pelo link ou digita o código no site. Fechou o app? É só abrir de novo.</p>
         <div class="codigo" aria-label="Código da sala ${st.code.split('').join(' ')}">${st.code.split('').map((c, i) => `<span>${terra(i)}${c}</span>`).join('')}</div>
         <div class="convite"><button class="btn btn-line" data-action="share">Convidar</button>${trocaBtn('btn btn-line')}</div>
-        <div class="modos" role="radiogroup" aria-label="Modo">${modes.map(([id, name]) => `<button type="button" role="radio" aria-checked="${st.mode === id}" data-action="gameMode" data-mode="${id}" ${isHost(st) ? '' : 'disabled'}>${name}</button>`).join('')}</div>
+        <div class="modos" role="radiogroup" aria-label="Modo">${modes.map(([id, name]) => `<button type="button" role="radio" aria-checked="${st.mode === id}" data-action="setMode" data-mode="${id}" ${isHost(st) ? '' : 'disabled'}>${name}</button>`).join('')}</div>
         <p class="nota">${coop
           ? `Uma pessoa com o mapa, o resto cavando. O ${TEAM.B.name} é de mentira: a cada vez, leva um tesouro.`
           : 'A partir de 3 pessoas. Os dois capitães sentam do mesmo lado, de frente para as tripulações.'}</p>
@@ -565,6 +375,13 @@
   }
 
   // ---------- a partida ----------
+
+  function playView(st) {
+    return `
+      <section class="painel">${scoreView(st)}${boardView(st)}</section>
+      <div class="palco">${seaView(st)}</div>
+      ${gameDock(st)}`;
+  }
 
   /** No rodapé, enquanto as ilhas abrem: a fila das marcas, cada uma virando certo ou errado. */
   function queueView(st) {
@@ -674,102 +491,26 @@
         : wait('Quem organiza começa outra partida'))}`;
   }
 
-  function gameView(st) {
-    const offline = S.room && S.room.status !== 'online';
-    const outdated = S.room && S.room.current.outdated ? '<div class="banner"><span>Este celular está com outra versão do jogo.</span> <button class="link" data-action="reload">Recarregar</button></div>' : '';
-    const body = live(st) ? `${scoreView(st)}${boardView(st)}${seaView(st)}${gameDock(st)}` : st.phase === 'end' ? endView(st) : lobbyView(st);
-    return `
-      <header class="topbar">
-        <button class="roomchip" data-action="share">Sala <b>${h(st.code)}</b></button>
-        ${offline ? '<span class="conn">Reconectando…</span>' : ''}
-        <span class="top-actions"><button data-action="leave">Sair</button></span>
-      </header>
-      ${outdated ? `<div class="avisos">${outdated}</div>` : ''}
-      ${body}`;
-  }
+  // ---------- antes e depois de desenhar ----------
 
-  // ---------- render ----------
-
-  document.getElementById('fundo').innerHTML = bicho({ sombra: true }) + costas();
-
-  /** Como achar de novo, depois de redesenhar, o campo ou botão que estava com o foco. */
-  function focusSelector(el) {
-    const keys = Object.entries(el.dataset).filter(([k]) => ['draft', 'action', 'i', 'n', 'id', 'mode', 'team'].includes(k));
-    return keys.length ? keys.map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('') : null;
-  }
-
-  function render() {
-    const shown = S.state ? opening(S.state) : null;
-    const st = shown === null ? S.state : K.unveil(S.state, shown);
-    S.onScreen = st;
-    clearTimeout(openTimer);
-    if (shown !== null) openTimer = setTimeout(render, Math.max(20, openingAt(shown) - performance.now()));
-    const active = document.activeElement;
-    const focusKey = $app.contains(active) ? focusSelector(active) : null;
-    const sel = active && active.dataset.draft ? [active.selectionStart, active.selectionEnd] : null;
-    const openHowto = !!$app.querySelector('.howto[open]');
-
-    let key;
-    let html;
-    if (!S.room) {
-      key = 'home';
-      html = homeView();
-    } else if (S.claim) {
-      key = 'claim';
-      html = claimView();
-    } else if (!st) {
-      key = 'loading';
-      html = `<div class="loading"><p>${S.room.found === 'searching' ? 'Procurando a sala' : 'Entrando na sala'}…</p><button class="btn btn-line" data-action="cancelSearch">Voltar</button></div>`;
-    } else {
-      key = shown === null ? `${st.phase}:${st.step}` : `abre:${st.news.id}`;
-      html = gameView(st);
-    }
-    const changed = key !== S.screenKey;
-    S.screenKey = key;
-    if (changed && st) S.busyUntil = Date.now() + SETTLE_MS;
-    const aims = st ? st.aims : [];
+  function before(st) {
+    const { aims } = st;
     if (aims.join() !== S.aims.join()) {
       // O segundo toque de um toque duplo, ou o de quem queria a mesma ilha e chegou junto, tiraria a marca.
-      const until = Date.now() + (S.tapping ? TWICE_MS : SETTLE_MS);
+      const until = Date.now() + (S.tapping ? TWICE_MS : CHECK_MS);
       for (const i of [...S.aims, ...aims]) if (S.aims.includes(i) !== aims.includes(i)) S.fresh[i] = until;
       if (!S.tapping) S.aimsUntil = until;
     }
     S.aims = aims;
+    // o mar muda de cor, e a sombra nada para o lado de quem joga
+    Object.assign(document.documentElement.dataset, { turn: isLive(st) ? st.turn : '', awake: isAwake(st) ? '1' : '' });
+  }
 
-    // a partida andou com uma pergunta aberta: ela não vale mais
-    document.querySelectorAll('dialog.ask-dialog[data-at]').forEach((d) => {
-      if (d.open && d.dataset.at !== String(phaseKey())) d.close('no');
-    });
-    const { dataset } = document.documentElement;
-    dataset.screen = !st ? 'home' : live(st) ? 'game' : st.phase;
-    dataset.turn = st && live(st) ? st.turn : '';
-    const last = shown ? st.islands[st.news.list[shown - 1]].kind : null; // o que saiu na ilha que abriu agora
-    const awake = !!st && (last === K.KRAKEN || (st.phase === 'end' && st.result.why === 'kraken'));
-    dataset.awake = awake ? '1' : '';
-    $app.innerHTML = html;
-    if (changed) {
-      const top = $app.querySelector('.hero, .espera, .final');
-      if (top) top.classList.add('enter');
-      window.scrollTo({ top: 0 });
-    } else {
-      const how = $app.querySelector('.howto');
-      if (how && openHowto) how.open = true;
-    }
-
-    // restaura foco (os rascunhos já saem no HTML)
-    const el = focusKey && $app.querySelector(focusKey);
-    if (el) {
-      el.focus({ preventScroll: true });
-      if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch { /* campo sem seleção */ }
-    }
-
-    S.watching = !!st;
-    const need = !!st && needsMe(st);
-    document.title = !st ? 'Kraken' : need ? '• Sua vez — Kraken' : `Sala ${st.code} — Kraken`;
+  function after(st) {
+    const awake = isAwake(st);
     if (awake && !S.awake) buzz([220, 90, 420]);
-    else if (shown && shown !== S.shown) buzz(last === st.news.team ? 40 : [50, 50, 50]);
-    else if (changed && need && !S.lastNeed) buzz(40);
-    Object.assign(S, { awake, shown, lastNeed: need });
+    else if (st.opening && st.opening !== S.shown) buzz(lastKind(st) === st.news.team ? 40 : [50, 50, 50]);
+    Object.assign(S, { awake, shown: st.opening });
   }
 
   // A ampulheta: atualiza só o relógio; quando a areia acaba, redesenha e avisa. Ninguém é cortado.
@@ -784,182 +525,49 @@
     }
   }, 250);
 
-  // ---------- eventos ----------
+  // ---------- toques ----------
 
-  document.addEventListener('input', (e) => {
-    const k = e.target.dataset && e.target.dataset.draft;
-    if (!k) return;
-    if (k === 'code') {
-      const v = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-      if (v !== e.target.value) e.target.value = v;
-    }
-    S.drafts[k] = e.target.value;
-  });
-
-  document.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (e.target.dataset.form !== 'home') return;
-    const name = (S.drafts.name || '').trim();
-    if (!name) {
-      S.homeError = 'Escreva seu nome para entrar.';
-      render();
-      $app.querySelector('[data-draft="name"]').focus();
-      return;
-    }
-    localStorage.setItem('kraken:nome', name);
-    try {
-      if (S.homeMode === 'join') {
-        const code = Salas.normalizeCode(S.drafts.code || '');
-        if (code.length !== 4) throw new Error('O código tem 4 letras.');
-        openRoom(code, { name });
-      } else {
-        createRoom(name);
-      }
-      S.homeError = '';
-    } catch (err) {
-      closeRoom();
-      S.homeError = err.message;
-    }
+  /** O mapa aparece e some só neste celular. */
+  function showMap(st, on) {
+    S.map = { game: st.games, on };
+    S.pick = { step: -1, i: null };
     render();
-  });
-
-  document.addEventListener('click', async (e) => {
-    const el = e.target.closest('[data-action]');
-    if (!el || el.disabled) return;
-    const a = el.dataset.action;
-    const st = S.state;
-    // Toque duplo, ou outra pessoa mudou a fase um instante antes: este toque era para o botão de antes.
-    if (Date.now() < S.busyUntil && !ANYTIME.includes(a)) return;
-    switch (a) {
-      case 'mode':
-        S.homeMode = el.dataset.mode;
-        S.homeError = '';
-        render();
-        if (S.homeMode === 'join') $app.querySelector('[data-draft="code"]').focus();
-        break;
-      case 'share': {
-        if (window.Mesa && Mesa.convite()) return;
-        const url = inviteUrl(st.code);
-        if (navigator.share) {
-          try { await navigator.share({ title: 'Kraken', text: `Bora jogar? Sala ${st.code}`, url }); return; } catch { /* cancelado */ }
-        }
-        try {
-          await navigator.clipboard.writeText(url);
-          toast('Link do convite copiado.');
-        } catch {
-          toast(url);
-        }
-        break;
-      }
-      case 'leave': {
-        if (!(await ask('Sair desta sala? Os outros continuam jogando.', 'Sair', { anyPhase: true }))) return;
-        const room = S.room;
-        S.room = null; // a saída é minha: não tratar como "saí em outro aparelho"
-        try { room.leave(); } catch { /* já tinha saído */ }
-        room.close();
-        goHome();
-        break;
-      }
-      case 'cancelSearch':
-        goHome(S.room ? S.room.code : '');
-        break;
-      case 'reload':
-        location.reload();
-        break;
-      case 'resume':
-        openRoom(el.dataset.code);
-        break;
-      case 'claim':
-        try {
-          S.room.claim(S.claim.id);
-          S.claim = null;
-          onRoomChange();
-        } catch (err) {
-          goHome(S.room.code, err.message);
-        }
-        break;
-      case 'claimCancel':
-        goHome(S.room.code, 'Escolha outro nome para entrar.');
-        break;
-
-      // sala de espera
-      case 'gameMode':
-        if (el.dataset.mode !== st.mode) act('mode', { mode: el.dataset.mode });
-        break;
-      case 'team':
-        act('team', { team: el.dataset.team });
-        break;
-      case 'deck': {
-        const { id } = el.dataset;
-        const decks = st.decks.includes(id) ? st.decks.filter((x) => x !== id) : [...st.decks, id];
-        act('decks', { decks });
-        break;
-      }
-      case 'allDecks':
-        act('decks', { decks: TEMAS.map((t) => t.id) });
-        break;
-      case 'noDecks':
-        act('decks', { decks: [TEMAS[0].id] });
-        break;
-
-      // capitães
-      case 'mapShow':
-      case 'mapHide':
-        S.map = { game: st.games, on: a === 'mapShow' };
-        S.pick = { step: -1, i: null };
-        render();
-        break;
-      case 'invalid':
-        if (await ask(`A dica do ${TEAM[st.turn].name} não vale? A vez deles acaba, e você pode abrir uma ilha sua.`, 'Não vale')) act('invalid');
-        break;
-      case 'mark':
-        act('mark', { i: picked(st) });
-        break;
-      case 'skipMark':
-        act('mark', { i: null });
-        break;
-      case 'helm':
-        if (await ask(`Assumir o mapa no lugar de ${st.chief.name}? Você deixa de cavar até o fim da partida.`, 'Assumir')) act('helm');
-        break;
-
-      // tripulação
-      case 'isle':
-        pick(st, Number(el.dataset.i));
-        break;
-      case 'dig':
-        if (Date.now() < S.aimsUntil) toast('As marcas mudaram agora mesmo. Confira e cave de novo.');
-        else if (act('dig', { list: st.aims })) buzz(20);
-        break;
-      case 'finish':
-        endMatch();
-        break;
-
-      default:
-        act(a); // start, lobby, captain, shuffleTeams, sand
-    }
-  });
-
-  // Mantém a tela acesa durante a partida.
-  let wakeLock = null;
-  async function keepAwake() {
-    if (!S.state || wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
-    try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    } catch { /* sem permissão: tudo bem */ }
   }
-  document.addEventListener('visibilitychange', keepAwake);
-  document.addEventListener('pointerdown', keepAwake);
 
-  // ---------- início ----------
+  const actions = {
+    // sala de espera
+    setMode(el, st) {
+      if (el.dataset.mode !== st.mode) act('mode', { mode: el.dataset.mode });
+    },
+    team(el) { act('team', { team: el.dataset.team }); },
+    deck(el, st) {
+      const { id } = el.dataset;
+      act('decks', { decks: st.decks.includes(id) ? st.decks.filter((x) => x !== id) : [...st.decks, id] });
+    },
+    allDecks() { act('decks', { decks: TEMAS.map((t) => t.id) }); },
+    noDecks() { act('decks', { decks: [TEMAS[0].id] }); },
 
-  // Abriu pelo link da sala (ou recarregou): se este celular já está nela, volta direto.
-  const urlCode = Salas.normalizeCode(params.get('sala') || '');
-  if (urlCode && Salas.recentRooms(GAME.id).some((r) => r.code === urlCode && r.playerId)) openRoom(urlCode);
-  // Senão, a turma pode ter vindo de outro jogo da Igoteca: entra direto na sala nova (mesa.js).
-  else if (!window.Mesa || !Mesa.recebe(GAME.id, {
-    cria: (nome, code) => createRoom(nome, code),
-    entra: (nome, code) => openRoom(code, { name: nome }),
-    erro: goHome,
-  })) render();
+    // capitães
+    mapShow(el, st) { showMap(st, true); },
+    mapHide(el, st) { showMap(st, false); },
+    async invalid(el, st) {
+      if (await ask(`A dica do ${TEAM[st.turn].name} não vale? A vez deles acaba, e você pode abrir uma ilha sua.`, 'Não vale')) act('invalid');
+    },
+    mark(el, st) { act('mark', { i: picked(st) }); },
+    skipMark() { act('mark', { i: null }); },
+    async helm(el, st) {
+      if (await ask(`Assumir o mapa no lugar de ${st.chief.name}? Você deixa de cavar até o fim da partida.`, 'Assumir')) act('helm');
+    },
+
+    // tripulação
+    isle(el, st) { pick(st, Number(el.dataset.i)); },
+    dig(el, st) {
+      if (Date.now() < S.aimsUntil) toast('As marcas mudaram agora mesmo. Confira e cave de novo.');
+      else if (act('dig', { list: st.aims })) buzz(20);
+    },
+    finish: endMatch, // só quando não sobrou quem assuma o mapa: no resto do tempo, fica na aba "Mesa"
+  };
+
+  document.getElementById('fundo').innerHTML = bicho({ sombra: true }) + costas();
+  start();
 })();

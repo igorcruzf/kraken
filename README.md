@@ -46,6 +46,7 @@ Cavar é um evento só, e as regras já sabem o resultado de todas as ilhas marc
 | `game.js` | Regras, placar e o que cada jogador pode ver |
 | `vendor/salas.js` | Biblioteca de salas (cópia de `lib/dist/salas.js` do repositório do backend) |
 | `app.js` | Telas |
+| `/mesa.js`, `/base.js` | Da [Igoteca](https://github.com/igorcruzf/igorcruzf.github.io), os mesmos em todos os jogos: a aba "Mesa"; a sala, os toques e a arrumação das telas |
 | `desenho.js` | O bicho, as ilhas, os capitães e os ícones, desenhados em SVG |
 | `palavras.js` | Palavras de cada tema (edite à vontade) |
 
@@ -55,3 +56,5 @@ Cavar é um evento só, e as regras já sabem o resultado de todas as ilhas marc
 npm start   # http://localhost:3000
 npm test
 ```
+
+`/mesa.js` e `/base.js` vêm da pasta `igorcruzf.github.io`, se ela estiver ao lado desta, ou do site.
