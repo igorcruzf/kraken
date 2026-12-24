@@ -36,6 +36,7 @@
     end: { ask: 'Encerrar a partida agora? O mapa aparece para todo mundo.' },
     note: crewNote,
     home: homeView,
+    rules,
     screen: (st) => (isLive(st) ? playView(st) : st.phase === 'end' ? endView(st) : lobbyView(st)),
     needsMe: (st) => st.speak || st.canDig || !!(st.mark && st.mark.mine),
     need: { buzz: 40 },
@@ -266,30 +267,29 @@
 
   // ---------- telas fora da partida ----------
 
-  function howto() {
+  /** As regras: na tela inicial, na sala de espera e na aba "Mesa", no meio da partida. */
+  function rules() {
     return `
-      <details class="howto">
-        <summary>Como se joga</summary>
-        <ol>
-          <li>Duas tripulações, <b>Barba Ruiva</b> e <b>Barba Azul</b>, cada pessoa no seu celular. Cada uma tem um <b>capitão</b>.</li>
-          <li>São 25 ilhas, cada uma com uma palavra. Só os capitães veem o <b>mapa</b> que diz o que há em cada uma.</li>
-          <li>Na sua vez, o capitão fala em voz alta <b>uma palavra e um número</b>. A palavra lembra as ilhas; o número diz quantas são. Para MANGA e BANANA: “fruta, 2”.</li>
-          <li>A tripulação conversa e <b>marca todas as ilhas</b> que acha que são, até o número da dica mais uma. Quem faz essa conta são vocês.</li>
-          <li>Uma pessoa toca em <b>Cavar</b>, e as ilhas abrem uma por uma, na ordem das marcas, mostrando os acertos e os erros. Depois, a vez passa.</li>
-          <li>Vence quem achar primeiro todos os seus tesouros. Quem começa tem 9; a outra tripulação, 8.</li>
-        </ol>
-        <ul class="legenda">
-          <li data-k="A">${icone('A')}Tesouro do Barba Ruiva</li>
-          <li data-k="B">${icone('B')}Tesouro do Barba Azul. Cavou no do rival? O tesouro é dele.</li>
-          <li data-k="N">${icone('N')}Ilha deserta (são 7): não vale nada.</li>
-          <li data-k="K">${icone('K')}Kraken (é 1 só): quem cavar ali perde na hora, e o resto nem abre.</li>
-        </ul>
-        <p><b>Sobre as dicas.</b> Vale o sentido, não a letra nem a rima. Não pode ser uma palavra que ainda está na mesa, nem parte dela. Na dúvida, quem decide é o capitão da outra tripulação: se ele tocar em “Essa dica não vale”, a vez passa e ele pode abrir uma ilha sua.</p>
-        <p><b>0 e ∞.</b> Zero quer dizer “nenhuma das nossas tem a ver com isso”; ∞, “marquem à vontade”. Nos dois, não há limite de ilhas.</p>
-        <p><b>Demorou?</b> Qualquer pessoa pode virar a ampulheta de 1 minuto, e tocar nela de novo recomeça a contagem. Ela só avisa que o tempo acabou, não tira a vez de ninguém.</p>
-        <p><b>Pouca gente?</b> Com 3, são dois capitães e uma pessoa que cava pelos dois. De 2 em diante, dá para jogar todo mundo junto contra um rival de mentira.</p>
-      </details>`;
+      <ol>
+        <li>Duas tripulações, <b>Barba Ruiva</b> e <b>Barba Azul</b>, cada pessoa no seu celular. Cada uma tem um <b>capitão</b>.</li>
+        <li>São 25 ilhas, cada uma com uma palavra. Só os capitães veem o <b>mapa</b> que diz o que há em cada uma.</li>
+        <li>Na sua vez, o capitão fala em voz alta <b>uma palavra e um número</b>. A palavra lembra as ilhas; o número diz quantas são. Para MANGA e BANANA: “fruta, 2”.</li>
+        <li>A tripulação conversa e <b>marca todas as ilhas</b> que acha que são, até o número da dica mais uma. Quem faz essa conta são vocês.</li>
+        <li>Uma pessoa toca em <b>Cavar</b>, e as ilhas abrem uma por uma, na ordem das marcas, mostrando os acertos e os erros. Depois, a vez passa.</li>
+        <li>Vence quem achar primeiro todos os seus tesouros. Quem começa tem 9; a outra tripulação, 8.</li>
+      </ol>
+      <ul class="legenda pecas">
+        <li data-k="A" style="--peca-fundo: var(--ruivo); --peca-letra: #fff"><i>${icone('A')}</i><span>Tesouro do Barba Ruiva</span></li>
+        <li data-k="B" style="--peca-fundo: var(--azul); --peca-letra: #fff"><i>${icone('B')}</i><span>Tesouro do Barba Azul. Cavou no do rival? O tesouro é dele.</span></li>
+        <li data-k="N" style="--peca-fundo: #8FA98B; --peca-letra: var(--tinta)"><i>${icone('N')}</i><span>Ilha deserta (são 7): não vale nada.</span></li>
+        <li data-k="K" style="--peca-fundo: var(--roxo); --peca-letra: #FFC2D6"><i>${icone('K')}</i><span>Kraken (é 1 só): quem cavar ali perde na hora, e o resto nem abre.</span></li>
+      </ul>
+      <p><b>Sobre as dicas.</b> Vale o sentido, não a letra nem a rima. Não pode ser uma palavra que ainda está na mesa, nem parte dela. Na dúvida, quem decide é o capitão da outra tripulação: se ele tocar em “Essa dica não vale”, a vez passa e ele pode abrir uma ilha sua.</p>
+      <p><b>0 e ∞.</b> Zero quer dizer “nenhuma das nossas tem a ver com isso”; ∞, “marquem à vontade”. Nos dois, não há limite de ilhas.</p>
+      <p><b>Demorou?</b> Qualquer pessoa pode virar a ampulheta de 1 minuto, e tocar nela de novo recomeça a contagem. Ela só avisa que o tempo acabou, não tira a vez de ninguém.</p>
+      <p><b>Pouca gente?</b> Com 3, são dois capitães e uma pessoa que cava pelos dois. De 2 em diante, dá para jogar todo mundo junto contra um rival de mentira.</p>`;
   }
+  const howto = () => `<details class="howto"><summary>Como se joga</summary>${rules()}</details>`;
 
   function homeView() {
     return `
