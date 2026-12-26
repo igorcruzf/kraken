@@ -19,6 +19,7 @@
     title: 'Kraken',
     live: [...K.LIVE, OPENING],
     view: (cur, online) => K.viewFor(cur.state, cur.me, cur.roster, online),
+    results: K.results,
     onScreen,
     own: () => ({
       map: { game: 0, on: false }, // o capitão abriu o mapa nesta partida?

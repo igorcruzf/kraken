@@ -409,6 +409,12 @@
     };
   }
 
+  /** A tripulação inteira vence ou perde. No mesmo navio, a mesa vence do rival de mentira, ou perde para ele. */
+  function results(st) {
+    if (st.phase !== 'end' || !st.result || !st.result.winner) return null;
+    return { by: Object.fromEntries(Object.keys(st.teams).map((id) => [id, st.teams[id] === st.result.winner ? 'won' : 'lost'])) };
+  }
+
   /** O que cada celular mostra: o mapa só para os capitães (e para todos no fim da partida). */
   function viewFor(st, me, roster, isOnline) {
     const host = roster.host();
@@ -500,7 +506,7 @@
   }
 
   const api = {
-    definition, viewFor, unveil, GameError, other, norm,
+    definition, viewFor, results, unveil, GameError, other, norm,
     TEAMS, DESERT, KRAKEN, SIZE, FIRST, SECOND, MIN_TIMES, MIN_COOP, MAX_PLAYERS, SAND_MS, LIVE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
