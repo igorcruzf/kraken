@@ -312,7 +312,7 @@
     const row = (p) => {
       const role = [p.id === st.me ? 'você' : '', p.id === st.hostId ? 'organiza' : ''].filter(Boolean).join(' ');
       const tags = [role, p.away ? 'ausente' : p.online ? '' : 'sem conexão'].filter(Boolean).join(', ');
-      return `<li class="${p.online && !p.away ? '' : 'off'}"><span class="quem">${h(p.name)}${tags ? `<small>${tags}</small>` : ''}</span>${p.next ? `<span class="leme">${icone('mapa')}mapa</span>` : ''}</li>`;
+      return `<li data-pessoa="${h(p.id)}" class="${p.online && !p.away ? '' : 'off'}"><span class="quem">${h(p.name)}${tags ? `<small>${tags}</small>` : ''}</span>${p.next ? `<span class="leme">${icone('mapa')}mapa</span>` : ''}</li>`;
     };
     // um botão por tripulação: mudar para ela ou, na minha, ficar com o mapa
     const action = !solo && st.team !== t
